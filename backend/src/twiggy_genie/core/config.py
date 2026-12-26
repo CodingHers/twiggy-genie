@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     eval_token_enabled: bool = False
     token_expiry_minutes: int = 60
     mcp_allowed_hosts: str | None = None
+    # MCP AuthSettings values (DEC-014): local defaults; deployed hosts
+    # must set these to the public MCP origin at deployment time.
+    mcp_issuer_url: str = "http://127.0.0.1:8000"
+    mcp_resource_url: str = "http://127.0.0.1:8000/mcp"
     confirmation_ttl_minutes: int = 5  # DEC-006 working assumption, not contract
 
     # Order simulator (Phase 5, DEC-010 working assumptions, not contract).

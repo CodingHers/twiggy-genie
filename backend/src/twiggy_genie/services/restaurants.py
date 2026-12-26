@@ -19,12 +19,12 @@ async def search_restaurants(
     limit: int = 20,
     offset: int = 0,
 ) -> list[Restaurant]:
-    """Open restaurants matching filters, deterministic order.
+    """All matching restaurants, open first (DEC-012).
 
-    Closed restaurants are excluded from search (they cannot take
-    orders); they remain browsable via get_restaurant/get_menu.
+    Closed restaurants are discoverable with ``is_open`` exposed, but
+    remain unorderable -- add/preview/placement recheck availability.
     """
-    stmt = select(Restaurant).where(Restaurant.is_open.is_(True))
+    stmt = select(Restaurant)
     if city is not None:
         stmt = stmt.where(Restaurant.city == city)
     if cuisine is not None:
@@ -33,7 +33,11 @@ async def search_restaurants(
         stmt = stmt.where(Restaurant.rating >= min_rating)
     if price_band is not None:
         stmt = stmt.where(Restaurant.price_band == price_band)
-    stmt = stmt.order_by(Restaurant.rating.desc().nulls_last(), Restaurant.id.asc())
+    stmt = stmt.order_by(
+        Restaurant.is_open.desc(),
+        Restaurant.rating.desc().nulls_last(),
+        Restaurant.id.asc(),
+    )
     stmt = stmt.limit(max(1, min(limit, 50))).offset(max(0, offset))
     return list((await session.execute(stmt)).scalars().all())
 

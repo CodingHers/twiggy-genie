@@ -1,0 +1,67 @@
+# Implementation Checklist — Twiggy + Genie
+
+Status key: Done (verified) / In progress / Pending / Blocked-decision.
+Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
+
+## Phase 0 — Audit & architecture reconciliation
+- [x] Read-only audit (repo, datasets, manifests, git, versions) — Done 2026-12-26
+- [x] Architecture Rev 5 reconciliation (canonical layout/stack truth) — Done, DEC-001…007
+- [x] Architecture Rev 6 (Phase 6 pre-decisions DEC-011…013) — Done 2026-12-27
+
+## Phase 1 — Foundation
+- [x] 1A: config, lazy DB session, model registration, Alembic scaffolding, migration 0001 code, logging/redaction, health/readiness, unit tests — Done
+- [x] 1B: local `twiggy_genie_dev` created, `0001` applied (later superseded by 0002/0003), integration test — Done
+
+## Phase 2 — Catalogue data
+- [x] 2A: dataset validator + idempotent seeder code, dry-run verified — Done
+- [x] 2B: seeded local DB (120 restaurants / 3,000 dishes, IDs preserved, rerun no-op) — Done
+
+## Phase 3 — Auth & profiles
+- [x] 3A: auth_tokens model + migration 0002 code, hashed opaque tokens, `UserContext`, gated eval-token endpoint, profile read/update, unit tests — Done (code)
+- [x] 3B: migration 0002 applied locally, DB-backed auth/security tests, downgrade/re-upgrade proof — Done
+- [ ] 3C: password signup/login decision (DEC-008) — Pending owner decision; schedule before Phase 8. Browser session/CSRF design included.
+
+## Phase 4 — Commerce services
+- [x] 4A: cart/confirmation/approval/order models, domain rules, migration 0003 code, DEC-009 — Done (code)
+- [x] 4B: migration 0003 applied locally; search/menu/cart/preview/approval/place/track/cancel services + integration tests — Done
+
+## Phase 5 — Order simulator
+- [x] State machine, lifespan worker (SKIP LOCKED, one step/tick), DEC-010 timings, unit+integration tests — Done
+
+## Phase 6 — MCP server
+- [x] 6.0 Verify installed MCP SDK 2.4.1 APIs + official docs (DocsExplorer/Context7 + local installed-package cross-check; MCPServer/gateway constraints found) — Done 2026-12-27
+- [x] 6.1 Resolve MCP auth boundary: per-user bearer → `UserContext` inside MCP handlers (`DbTokenVerifier`, subject mapping) — Done, DEC-014
+- [x] 6.2 Freeze eight tool contracts (typed schemas in `mcp/schemas.py`; our documented Phase 6 contract per DEC-013) — Done
+- [x] 6.3 Change search service to DEC-012 (all matching, open first, `is_open` exposed) + revised tests — Done
+- [x] 6.4 Implement `/mcp` Streamable HTTP server (`McpGateway`, stateless); adapters dispatch to shared services only — Done
+- [x] 6.5 External-client consent semantics per DEC-011 (`place_order` implicit approval + `high_value_ack` flag) — Done
+- [x] 6.6 Automated tests: own Python MCP client over real HTTP (discovery=exactly 8, auth, ownership, traps, replay, high-value, cancel) — Done, suite 90 passed
+- [ ] 6.7 Independent verification with MCP Inspector against running `/mcp` — Pending owner-run secondary check (record result in PROJECT_STATE when run)
+- [ ] 6.8 Phase-exit revision checkpoint + `APPROVE COMMIT` proposal (Commit #2) — Checkpoint in Phase 6 report/project state; commit on owner approval
+
+## Phase 7 — Genie agent
+- [ ] Provider/orchestration spike (one approach, provider-neutral; Gemini not mandatory)
+- [ ] Genuine HTTP MCP client in Genie; user-token propagation; no service bypass
+- [ ] Bounded orchestration, allowlist/strict validation, preview→UI-approval gate (model never auto-places)
+- [ ] Typed SSE events; fake-provider deterministic tests + small real-provider smoke
+
+## Phase 8 — React frontend
+- [ ] Chat/SSE, tool trace, search/menu results, cart panel, profile, preview + explicit consent, high-value ack, tracking/cancel
+- [ ] Browser auth strategy (cookie/CSRF) per Phase 3C; no client-side authoritative calculations
+- [ ] Frontend tests/build
+
+## Phase 9 — Evaluation & security hardening
+- [ ] Eval runner: all 40 raw intents (service + MCP + Genie layers reported separately), intent-6 anomaly preserved
+- [ ] Red-team suite: 8 injection records, allergen/budget traps, replay, spoofing, cross-user probing
+- [ ] `EVALUATION_REPORT.md` + `SECURITY.md` finalised from observed results only
+
+## Phase 10 — Deployment & submission
+- [ ] Neon (or verified hosted Postgres) + app hosting chosen by verified SSE/MCP support; separate `APPROVE DEPLOY`
+- [ ] Migrations/seed on hosted DB under separate migration/seed approvals (direct endpoint for migrations)
+- [ ] Live verification: health, auth, REST, SSE, `/mcp` via independent client; persistence across restart
+- [ ] Public GitHub repo (separate `APPROVE PUSH`), README/demo final, commit SHA recorded in eval report
+
+## Standing rules
+- Commit after every phase, only on `APPROVE COMMIT: <exact message + files>` after status/diff review. Commit #1 = `571ca43` (Phases 0–5).
+- Revision checkpoint at every phase exit (template in `PROJECT_STATE.md`).
+- Never proceed to a phase on “next” alone — proposal first, explicit approval, then build.

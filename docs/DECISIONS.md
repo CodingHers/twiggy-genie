@@ -61,6 +61,38 @@ Dated decision records. Evidence labels: Verified / Approved / Working assumptio
 - **Decision:** Phase 3A ships opaque hashed tokens (DEC-005), immutable `UserContext`, gated `POST /api/eval/token`, and profile read/update. Password signup/login is deferred to a Phase 3C decision needing its own dependency/install approval if pursued. The eval endpoint stays disabled unless `EVAL_TOKEN_ENABLED=true`; its rate limiter is an in-memory single-process window (60/min/IP) — documented limitation, not distributed limiting. Token-row expiry uses the scaffold `token_expiry_minutes` setting (DEC-006 working assumption).
 - **Consequences:** Migration `0002` (code) creates `auth_tokens` but is not applied in 3A; applying it to `twiggy_genie_dev` and running DB-backed auth tests is Phase 3B under separate `APPROVE MIGRATION`. M1 "signup/login" remains partially met (token/demo provisioning) until the 3C decision.
 
+## DEC-011 — External MCP client consent semantics
+
+- **Status:** Approved by owner, 2026-12-27 (Phase 6 pre-decision A, with safeguards).
+- **Context:** Problem statement requires external MCP clients to place orders via `preview_order` → `place_order` with a confirmation ID, while our service layer also has a separate explicit approval record (Genie UI flow). There is no approve tool among the exactly-eight MCP tools. Preview is not consent (instruction §11.2/§23.14).
+- **Decision:** Preview is never consent. For an **external** MCP client, its explicit `place_order` invocation presenting the confirmation reference *is* the placement action, subject to all backend safeguards: confirmation owned by the authenticated user, valid and unexpired, bound to the exact preview/cart/profile versions, cart/prices/availability/profile revalidated, single-use and replay-safe, high-value (>₹2,000) second acknowledgement required (exact MCP surface for the ack is a Phase 6 contract detail — see DEC-013 limits), and failed placement leaves no partial order. For **Genie**, the model must never autonomously turn preview into placement: Genie waits for explicit user approval in the UI (approval recorded via the trusted consent route), only then invokes MCP `place_order`.
+- **Alternatives considered:** Requiring a separate approval record for external clients too — rejected: no such MCP tool exists, so external evaluator clients could never place orders compliantly; weakening Genie consent to match — rejected on security grounds.
+- **Consequences:** Phase 6 MCP `place_order` adapter must implement this distinction (external invocation path vs Genie path sharing the same service safeguards) and be tested for replay/expiry/ownership. Service-layer `record_approval` remains the Genie/UI consent record.
+
+## DEC-012 — Search lists closed restaurants (open first)
+
+- **Status:** Approved by owner, 2026-12-27 (Phase 6 pre-decision B). Supersedes the search half of DEC-009.
+- **Context:** DEC-009 search returned open-only. Evaluators may expect closed restaurants to be discoverable with `is_open` exposed. Discovery visibility must not weaken ordering rules.
+- **Decision:** `search_restaurants` returns all matching restaurants ordered open-first (then rating desc, id asc), every result exposing `is_open`. Closed restaurants still cannot receive cart items, cannot pass preview validation, and cannot receive placed orders; availability is rechecked at add/preview/placement (Phase 4B services already do this).
+- **Consequences:** `services/restaurants.py` open-only filter must be removed/reordered in the Phase 6 patch, with updated integration tests (previous search test asserted open-only and must be revised under that patch's approval).
+
+## DEC-013 — Evaluator contract boundary (what is and is not known)
+
+- **Status:** Owner statement, 2026-12-27.
+- **Context:** The only evaluator detail supplied beyond the problem statement is: hidden tests run **15 ordering tasks** on the MCP server, including allergen traps, budget traps, and injected-text traps (problem statement, Evaluation Checklist). No separate organizer evaluator contract, tool-schema specification, or hidden-test document exists in this repository or was found in the owner's project library (which holds `ARCHITECTURE.md`, `implementation_plan-2.md`, and an audit markdown).
+- **Decision:** Proceed on the problem statement + supplied datasets as the authoritative available requirements. Tool names/count, `/mcp` path, eval-token shape, and the 15-task trap categories are requirements; DEC-002/005/006/009/010/011/012 details beyond those (exact tool argument/result schemas, TTL, fees=0, cancel states, simulator timings, high-value ack surface) remain labelled working assumptions, never promoted to verified requirements. Do not invent evaluator-required fields; freeze MCP schemas in Phase 6 as our documented contract and test them as such.
+- **Consequences:** Evaluation reporting (Phase 9) must state this boundary explicitly. If an organizer schema document is later added to the repo, Phase 6 contracts must be reconciled against it before deployment.
+
+## DEC-014 — MCP SDK 2.4.1 integration: gateway, auth verifier, tool contracts
+
+- **Status:** Approved scope 2026-12-27 (Phase 6 proposal); verified against installed `mcp` 2.4.1 + official v2.4.1 docs (DocsExplorer/Context7, cross-checked locally).
+- **Verified SDK facts:** `FastMCP` removed — use `MCPServer` (`mcp.server`); transport kwargs live on `streamable_http_app(stateless_http=…, host=…, transport_security=…)`; FastAPI dependencies do not run for mounted MCP apps; `TokenVerifier.verify_token(token) -> AccessToken|None` plus `AuthSettings(issuer_url, resource_server_url, …)` must be passed together; `get_access_token()` exposes the verified token in handlers; `@mcp.tool(name=…)` exists; `ToolError` yields `is_error=True` results; Python client is `Client` over `streamable_http_client` with a caller-owned `httpx2.AsyncClient` (per-user tokens, never swapped on a shared client).
+- **Run-once constraint (spike-discovered):** a session manager's `run()` may be called only once per instance — a static mount breaks on any second lifespan in one process. Decision: `McpGateway` creates a fresh `MCPServer`+app per host lifespan and delegates `/mcp` and `/.well-known/` traffic to it.
+- **Opaque-token mapping:** verifier hashes the presented bearer token, looks up `auth_tokens`, and returns `AccessToken(token=<hash — never raw>, client_id=str(user_id), scopes=[], expires_at=<epoch>, subject=str(user_id))`. Handlers derive `UserContext` from `subject` only.
+- **Transport:** stateless HTTP; DNS-rebinding protection via `TransportSecuritySettings` (localhost defaults + `MCP_ALLOWED_HOSTS` additions). Deployed hosts must be allowlisted at Phase 10.
+- **Tool contracts (our documented contract, DEC-013):** exactly eight tools with the service-mirroring typed schemas in `mcp/schemas.py`; `place_order(confirmation_id, high_value_ack=False)` implements DEC-011 (existing approval honored; otherwise implicit approval created atomically, high-value requires the ack flag). Search follows DEC-012.
+- **Unverified remainder:** MCP Inspector independent run (owner/secondary), redirect Authorization behaviour for external clients, deployed-host transport security. Own-client HTTP tests are the primary evidence.
+
 ## DEC-009 — Phase 4A commerce policies and cart/checkout schema
 
 - **Status:** Approved by owner, 2026-12-26 (approval of the Phase 4A proposal). Model/migration code only; applying migration `0003` is a separate Phase 4B approval.

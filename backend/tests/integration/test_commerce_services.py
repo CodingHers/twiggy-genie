@@ -85,10 +85,14 @@ def test_search_and_menu():
             ctx = await _make_ctx(session, diet="veg", allergens=("peanut",))
             from twiggy_genie.services.restaurants import search_restaurants
 
-            results = await search_restaurants(session, ctx, city="Bengaluru")
-            assert results and all(r.city == "Bengaluru" and r.is_open for r in results)
-            ratings = [float(r.rating) for r in results if r.rating is not None]
-            assert ratings == sorted(ratings, reverse=True)
+            # DEC-012: all matching listed, open first, closed flagged.
+            results = await search_restaurants(session, ctx, city="Bengaluru", limit=50)
+            assert len(results) == 20
+            assert all(r.city == "Bengaluru" for r in results)
+            flags = [r.is_open for r in results]
+            assert flags == sorted(flags, reverse=True)  # all True before any False
+            open_ratings = [float(r.rating) for r in results if r.is_open and r.rating is not None]
+            assert open_ratings == sorted(open_ratings, reverse=True)
 
             menu = await get_menu(session, ctx, "R001")
             assert len(menu) == 25

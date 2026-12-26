@@ -3,7 +3,7 @@
 ## Last verified
 
 2026-12-26 — Phase 0 read-only audit + Phase 1A foundation + Phase 1B local
-migration + Phase 2A catalogue validation/seeder (dry-run) + Phase 2B local seed + Phase 3A auth core code + Phase 3B migration/auth tests + Phase 4A domain models/rules + Phase 4B commerce services + Phase 5 simulator (see ARCH Rev 5,
+migration + Phase 2A catalogue validation/seeder (dry-run) + Phase 2B local seed + Phase 3A auth core code + Phase 3B migration/auth tests + Phase 4A domain models/rules + Phase 4B commerce services + Phase 5 simulator + Phase 6 MCP server (see ARCH Rev 5/6/7,
 `ARCHITECTURE.md` §27, and `DECISIONS.md` DEC-001…DEC-007). Hybrid DB
 decision: local Postgres.app for development, Neon deferred to the
 deployment phase under separate approval. First git commit deferred by
@@ -93,6 +93,19 @@ owner decision — repo still has 0 commits.
   still advances one step, full chain to DELIVERED with 5 history rows,
   cancelled orders never advance, concurrent ticks create no duplicate
   history, persisted state survives engine reset (restart recovery).
+- Phase 6: remote MCP server at `/mcp` (SDK `mcp` 2.4.1 `MCPServer`,
+  stateless Streamable HTTP via per-lifespan `McpGateway` — SDK session
+  manager is run-once per instance, spike-verified). `DbTokenVerifier`
+  maps hashed opaque tokens to `AccessToken(subject=user_id)`;
+  handlers build `UserContext` from subject only and dispatch to shared
+  services. Exactly 8 tools with typed schemas (DEC-014); DEC-011
+  external `place_order` semantics (`high_value_ack` flag, implicit
+  approval created atomically when none exists); DEC-012 search change
+  implemented in the shared service. Verified over real HTTP with our
+  own Python MCP client: discovery=exactly 8, unauthenticated rejected,
+  allergen trap `is_error`, preview→place, replay rejected, high-value
+  ack gate, cross-user isolation, cancel. MCP Inspector independent run
+  still pending (secondary).
 
 ### Test commands and observed results (2026-12-26, local)
 
@@ -140,6 +153,12 @@ owner decision — repo still has 0 commits.
   → **87 passed** (67 unit + 20 integration incl. 3 simulator tests);
   lifespan smoke with worker
   enabled: `/health` 200, `/ready` ok, clean shutdown.
+- Phase 6 (2026-12-27): DocsExplorer/Context7 + installed-package
+  verification of MCP SDK 2.4.1 (MCPServer, no FastMCP; run-once session
+  manager solved via gateway); `uv run pytest tests/unit tests/integration -q`
+  → **90 passed** (67 unit + 23 integration incl. 3 real-HTTP MCP tests).
+  Two spike bugs found+fixed: run-once session manager (gateway) and
+  missing-await class issues were not present here; gateway was the fix.
 
 ## Implemented but not verified
 
@@ -156,21 +175,18 @@ owner decision — repo still has 0 commits.
 - Password signup/login (deferred, DEC-008 Phase 3C decision). Token auth
   is migration-backed (`0002` applied locally) and DB-verified (3B);
   browser session cookies/CSRF for the React UI remain Phase 8 design.
-- MCP server/tools (Phase 6), Genie agent (Phase 7), REST/UI routes for
-  commerce/SSE (Phase 8). Commerce services, models (migrations applied
-  locally), domain rules, and the simulator exist (Phases 4–5) but no
-  adapter exposes them over MCP yet; REST exposes only auth/profile/health.
+- Genie agent (Phase 7), REST/UI routes for commerce/SSE (Phase 8).
+  MCP server/tools exist and are HTTP-verified (Phase 6, DEC-014);
+  REST exposes only auth/profile/health besides `/mcp`.
 - REST surface beyond health/readiness/profile/auth, SSE, React product UI (still the
   Vite counter template), evaluation harness (0/40 intents run), deployment.
 
 ## Tests
 
-- Unit: 67 passed (63 through Phase 4A + 4 state-machine tests). Integration: 20 passed
-  (`test_db.py` round-trip; `test_seeder.py` counts/idempotency;
-  `test_auth.py` 7 DB-backed auth/security tests;
-  `test_commerce_services.py` 6 flow/trap tests; `test_simulator.py`
-  3 tests). Contract/evaluation suites: no tests yet. Frontend: no tests,
-  build not re-run in Phase 1A–5.
+- Unit: 67 passed. Integration: 23 passed (20 through Phase 5 +
+  `test_mcp_server.py` 3 real-HTTP MCP tests). Contract/evaluation suites:
+  no tests yet (MCP contract coverage lives in the MCP integration tests
+  for now). Frontend: no tests, build not re-run in Phase 1A–6.
 
 ## Blockers / risks
 
@@ -183,20 +199,35 @@ owner decision — repo still has 0 commits.
   (Postgres.app 19, `twiggy_genie_dev`); Neon is deferred to deployment.
   `ARRAY` columns require PostgreSQL (SQLite cannot be used for those
   models).
-- Repo has no commits yet; everything is untracked. GitHub-public and
-  deployment requirements are unmet.
+- Repo has 1 commit (`571ca43`, Phases 0–5); Phase 6 + docs changes are
+  uncommitted pending Commit #2 approval. GitHub-public and deployment
+  requirements are unmet. MCP Inspector independent verification pending.
 - Stray duplicate file `backend/src/twiggy_genie/db/models/Untitled`
   (byte-identical to `dish.py`) still present — removal needs its own patch.
 
 ## Next proposed work unit
 
-Commit #1 (separate `APPROVE COMMIT`): commit the Phases 0–5 baseline
-(all non-ignored untracked files; `backend/.env`, `.venv`, `node_modules`,
-`dist`, caches excluded) after owner reviews `git status` + staged diff.
-Then Phase 6: MCP server — begins with official MCP SDK 2.4.1 docs
-verification + design decisions (external-client place_order consent
-semantics, search closed-restaurant listing) presented before any code.
-Password signup/login remains a Phase 3C decision (DEC-008).
+Commit #1 done: `571ca43` (105 files, Phases 0–5; `references/` and
+stray `Untitled` excluded by approved scope). Docs reconciliation done
+2026-12-27: DEC-011 (external MCP consent), DEC-012 (search lists
+closed, open-first — supersedes DEC-009 search rule; service change in
+Phase 6 patch), DEC-013 (only evaluator detail known: 15 hidden MCP
+ordering tasks with allergen/budget/injection traps);
+`ARCHITECTURE.md` Rev 6; `IMPLEMENTATION_CHECKLIST.md`, `SECURITY.md`,
+`EVALUATION_REPORT.md` (0/40, nothing run), `AGENT_PERMISSION_POLICY.md`
+seeded; root `README.md` replaced with project skeleton; empty
+`docs/ARCHITECTURE.md` deletion accepted (root is canonical, DEC-001).
+DocsExplorer subagent allowed in `opencode.jsonc` (Option 1); note the
+owner's working-tree `opencode.jsonc` also dropped Commit #1's
+searxng/context7 allows, edit-secret denies, and websearch deny —
+restoration is a separate proposed patch, not silently reverted.
+
+Phase 6 done (DEC-014, Rev 7): MCP server verified over real HTTP with
+our own client (90 tests). Next: Commit #2 proposal at Phase 6 exit
+(docs reconciliation + Phase 6 files, excluding `references/`/`Untitled`/
+`.opencode` decisions as approved), then Phase 7 proposal (Genie provider
+spike first). Password signup/login remains a Phase 3C decision
+(DEC-008) to schedule before Phase 8.
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

@@ -21,6 +21,11 @@ async def lifespan(_app: FastAPI):
         settings = get_settings()
     except Exception:
         settings = None
+    # MCP gateway owns a fresh server per lifespan (SDK session manager
+    # run-once constraint, verified against mcp 2.4.1 in the Phase 6 spike).
+    from twiggy_genie.mcp.server import mcp_gateway
+
+    await mcp_gateway.start()
     if settings is not None and settings.simulator_enabled:
         from twiggy_genie.db.session import get_session_factory
         from twiggy_genie.simulator.worker import delays_from_settings, run_loop
@@ -42,6 +47,7 @@ async def lifespan(_app: FastAPI):
                 await simulator_task
             except asyncio.CancelledError:
                 pass
+        await mcp_gateway.stop()
 
 
 app = FastAPI(
@@ -94,3 +100,10 @@ async def readiness_check():
             content={"status": "not_ready", "database": "unreachable"},
         )
     return {"status": "ready", "database": "ok"}
+
+
+# Mounted last, after all FastAPI routes. Gateway delegates /mcp (and
+# /.well-known/) to a fresh MCPServer app per lifespan (DEC-014).
+from twiggy_genie.mcp.server import mcp_gateway  # noqa: E402
+
+app.mount("/", mcp_gateway)

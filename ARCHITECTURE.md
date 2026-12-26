@@ -2171,6 +2171,64 @@ services, MCP server/client, Genie, simulator, seeder, or tests exist yet.
    cancellation cutoff and simulator timings still open (OQ-12). Each
    must be revisited if the official evaluator contract emerges.
 
+8. **Phase 4B/5 as built (2026-12-27):** migration `0003` applied locally;
+   shared commerce services (search/menu/cart/checkout/orders) and the
+   lifespan order simulator are implemented and DB-verified (87 tests at
+   Phase 5 exit; see `docs/PROJECT_STATE.md`). Simulator timings follow
+   DEC-010. No MCP/REST commerce adapter exists yet (Phases 6/8).
+
+## 28. Revision 6 reconciliation (2026-12-27, Phase 6 pre-decisions)
+
+Supersedes conflicting statements above where they differ. Evidence:
+owner decisions of 2026-12-27 (`docs/DECISIONS.md` DEC-011/012/013).
+
+1. **External MCP consent (DEC-011):** preview is not consent. An
+   external MCP client's explicit `place_order` invocation presenting a
+   valid confirmation reference is its placement action, subject to full
+   backend revalidation (ownership, expiry, version binding, diet/
+   allergen/availability/budget, single-use replay protection, high-value
+   ack, atomicity). Genie must not autonomously convert preview to
+   placement: it waits for explicit UI approval (recorded approval),
+   then invokes MCP `place_order`. This replaces any reading of §12/§7.3
+   that would require a separate approval record from external clients,
+   for whom no approve tool exists.
+2. **Search discovery (DEC-012):** `search_restaurants` returns all
+   matching restaurants including closed ones, open first, each exposing
+   `is_open`. This supersedes DEC-009's open-only search (Phase 4B
+   service behavior to be changed in the Phase 6 patch). Closed
+   restaurants remain unorderable at add/preview/placement.
+3. **Evaluator contract boundary (DEC-013):** the only evaluator detail
+   beyond the problem statement is 15 hidden MCP ordering tasks with
+   allergen, budget, and injected-text traps. Exact tool schemas beyond
+   names/notes in the problem statement remain our documented Phase 6
+   contract, with DEC assumptions labelled as such.
+
+## 29. Revision 7 — MCP server as built (2026-12-27, DEC-014)
+
+1. **SDK:** official Python MCP SDK `mcp` 2.4.1 (verified against the
+   installed package and official v2.4.1 docs; `FastMCP` no longer
+   exists — `MCPServer` is the class). Server creation, mounting, auth,
+   and client APIs in §6 are superseded by DEC-014 where they differ.
+2. **Gateway:** the SDK session manager allows one `run()` per instance,
+   so `McpGateway` builds a fresh `MCPServer` + Streamable HTTP app per
+   host lifespan and delegates `/mcp` traffic to it; the host lifespan
+   starts/stops the gateway alongside the simulator.
+3. **Auth:** `DbTokenVerifier` maps opaque bearer tokens (hashed lookup
+   in `auth_tokens`) to `AccessToken(subject=user_id)`; handlers build
+   `UserContext` from `subject` only. FastAPI dependencies are not used
+   for `/mcp` protection. Stateless HTTP; transport-security allowlists
+   from settings (`MCP_ALLOWED_HOSTS`).
+4. **Tools:** exactly the eight DEC-014 tools in `mcp/tools.py`, thin
+   adapters over shared services with `ToolError` normalisation.
+   `place_order` implements DEC-011 external semantics; Genie UI
+   approval remains a separate recorded approval honored by the adapter.
+5. **Search:** DEC-012 behavior implemented in the shared service
+   (all matches, open first, `is_open` exposed).
+6. **Verification:** own Python MCP client over real HTTP (uvicorn on an
+   ephemeral port) — discovery/auth/flow/traps/replay/isolation/cancel,
+   90-test suite green at Phase 6 exit. MCP Inspector independent run
+   remains a secondary, separately recorded check.
+
 Unchanged and still locked: eight tools, genuine MCP client (no in-memory
 shortcut), shared services, deterministic rules, preview/consent/placement
 separation, replay protection, provider neutrality, no Redis/Kafka/vector

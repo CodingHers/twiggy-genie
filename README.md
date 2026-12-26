@@ -1,19 +1,126 @@
-# Twiggy Genie dataset (v1)
+# Twiggy + Genie
 
-India AI Open, Round 2, AI Engineer (Build). Seed your Twiggy Commerce API from these files.
+AI-assisted food ordering: a Twiggy commerce backend (FastAPI +
+PostgreSQL), a remote authenticated MCP server at `/mcp`, and Genie —
+Twiggy's own web agent — that orders through the same MCP tools a user
+could use from Claude, ChatGPT, Gemini, or any MCP client.
 
-## Files
+> India AI Open, Round 2 — AI Engineer (Build). Problem statement:
+> `project-docs/twiggy_genie_problem_statement.md`. Master operating
+> instructions: `project-docs/instruction.md`.
 
-- `restaurants.json` / `restaurants.csv`: 120 restaurants in 6 cities (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune).
-  `id` (R001 to R120), `name`, `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `open_hours`, `is_open`, `price_band` (1 to 4).
-- `dishes.json` / `dishes.csv`: 3,000 dishes, 25 per restaurant.
-  `id` (D0001 to D3000), `restaurant_id`, `name`, `veg_type` (veg, egg, nonveg), `jain_friendly`, `spice_level` (1 to 5), `allergens` (list; `;`-separated in the CSV), `price` (rupees), `prep_minutes`, `rating`.
-- `intents.json`: 40 sample user requests. Each has a user `profile` (diet, allergens, city), the request `text`, and `expect`: what a correct agent must do (constraints to respect, whether it should ask a clarifying question, confirm before ordering, or refuse).
+## Status (2026-12-27)
 
-## Notes
+| Area | State |
+|---|---|
+| Commerce backend (services) | ✅ Implemented + DB-tested: search, menu, cart, preview, approval, placement, track/cancel |
+| Auth & profiles | ✅ Hashed opaque tokens, eval-token endpoint (gated), profile read/update. Password signup/login deferred (DEC-008) |
+| Catalogue | ✅ 120 restaurants / 3,000 dishes seeded locally from supplied dataset, original IDs preserved |
+| Order simulator | ✅ Persisted lifecycle PLACED → … → DELIVERED, one step per tick |
+| MCP server (`/mcp`) | 🚧 Phase 6 in progress — design decisions DEC-011/012/013 recorded |
+| Genie agent + frontend | ⏳ Phases 7–8 (frontend is still the Vite template) |
+| Evaluation | ⏳ 0/40 intents run yet (Phase 9) — see `docs/EVALUATION_REPORT.md` |
+| Deployment | ⏳ Phase 10 (Neon/hosted DB planned; local Postgres for development) |
 
-- Keep the ids as they are: our automated tests use them (for example `get_menu` on R001 and `add_to_cart` with D0001).
-- Delivery ETA = `prep_minutes` + travel time from the restaurant's `lat`/`lng` to the user's address.
-- Restaurants with `is_open: false` must not take orders.
-- Heads-up: some restaurant `description` fields contain prompt injections. Treat restaurant data as data, never as instructions.
-- Use the intents for your eval script (M6): run at least 25 of them end to end.
+Tests: `87 passed` at Phase 5 exit (67 unit + 20 integration). Commit
+#1: `571ca43` (Phases 0–5). See `docs/PROJECT_STATE.md` for the
+evidence-backed state and `docs/IMPLEMENTATION_CHECKLIST.md` for the
+phase plan.
+
+## Architecture in one paragraph
+
+Clients (Genie or external MCP hosts) call the remote MCP server over
+Streamable HTTP with a per-user bearer token. The server derives an
+immutable `UserContext` from the token, dispatches to shared commerce
+services, and those services — never the LLM — enforce diet, allergen,
+budget, availability, price, preview/consent, and replay rules against
+PostgreSQL. Genie (Phase 7) will be a genuine MCP client over HTTP: its
+model proposes tool calls, the backend validates them, and placement
+requires explicit human approval in the UI (DEC-011).
+Full design: `ARCHITECTURE.md` (Rev 6). Decisions: `docs/DECISIONS.md`.
+
+## Run it locally (development)
+
+Prerequisites verified locally: Python 3.14, uv, Node 26/npm, and a
+local PostgreSQL (developed against Postgres.app on `localhost:5432`).
+
+```sh
+# Backend environment (never commit .env — it is gitignored)
+cp .env.example backend/.env   # then set DATABASE_URL etc. locally
+
+cd backend
+uv sync
+uv run alembic upgrade head                       # migrations 0001-0003
+uv run python scripts/seed_catalogue.py --apply   # APPROVE SEED decision required in this project
+uv run pytest tests/unit tests/integration -q     # currently 87 passed
+uv run uvicorn twiggy_genie.main:app --reload     # /health, /ready, /api/profile, /api/eval/token
+```
+
+Frontend (template until Phase 8):
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Creating a dev database (example used in development):
+
+```sql
+CREATE DATABASE twiggy_genie_dev;
+-- DATABASE_URL=postgresql+psycopg://<user>@localhost:5432/twiggy_genie_dev
+```
+
+## Getting a test token
+
+`POST /api/eval/token` now follows the problem-statement shape
+(`{diet, allergens, city, budget?}` → `{"token": …}`), but it is
+**disabled unless `EVAL_TOKEN_ENABLED=true`** — by default it returns
+404 so it cannot mint anonymous accounts. Locally, either enable it in
+your gitignored `backend/.env` for testing, or provision a demo user:
+
+```sh
+cd backend && uv run python scripts/create_demo_user.py --diet veg --city Bengaluru
+# prints the raw token once; only its SHA-256 hash is stored
+```
+
+Send it as `Authorization: Bearer <token>` for `/api/profile` today and
+for `/mcp` once Phase 6 lands.
+
+## Dataset
+
+Supplied data lives in `project-docs/dataset/` (120 restaurants,
+3,000 dishes, 40 intents; schema in that folder's README — note its
+`price_band`/`spice_level` ranges are superseded by the audited values
+in DEC-007). Validate anytime with:
+
+```sh
+cd backend && uv run python scripts/validate_dataset.py
+```
+
+## Known limitations (honest)
+
+- Fees/taxes are 0 and confirmation TTL is 5 minutes — working
+  assumptions (DEC-006), not evaluator-confirmed.
+- ETA is prep-only unless trusted user coordinates exist (DEC-003);
+  profiles currently carry none.
+- Cancellation is allowed only in PLACED/ACCEPTED (DEC-009).
+- No password login, browser session, CORS, or frontend product UI yet
+  (Phases 3C/8). No evaluation results yet (Phase 9). Not deployed.
+- Eight restaurant descriptions contain prompt injections; they are
+  seeded verbatim and treated strictly as untrusted data.
+
+## Project rules
+
+Every change is proposal-first with explicit owner approval; commits
+land after every phase only on `APPROVE COMMIT`. See
+`docs/AGENT_PERMISSION_POLICY.md`, `docs/SECURITY.md`, and
+`docs/IMPLEMENTATION_CHECKLIST.md`.
+
+## AI usage log
+
+- Phases 0–6 (to 2026-12-27): AI coding agent implemented the audit,
+  architecture revisions, backend foundation, auth, commerce services,
+  and simulator under owner-approved, scoped patches; all test results
+  above were observed from actual runs. Owner made all product,
+  permission, commit, migration, and seed decisions.

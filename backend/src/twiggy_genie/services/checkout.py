@@ -44,6 +44,7 @@ class PreviewResult:
     restaurant_id: str
     eta_minutes: int
     travel_unavailable: bool
+    items: list[dict]
 
 
 def _hash(raw: str) -> str:
@@ -72,24 +73,31 @@ async def _validated_lines(session: AsyncSession, ctx: UserContext, cart: Cart):
     return pairs, restaurant, totals
 
 
-async def preview_order(session: AsyncSession, ctx: UserContext) -> PreviewResult:
+async def preview_order(
+    session: AsyncSession, ctx: UserContext, *, max_total_paise: int | None = None
+) -> PreviewResult:
     cart = await _locked_cart(session, ctx)
     pairs, restaurant, totals = await _validated_lines(session, ctx, cart)
+    if max_total_paise is not None and totals.total_paise > max_total_paise:
+        raise RuleViolationError(
+            f"cart total {totals.total_paise} exceeds maximum {max_total_paise}"
+        )
 
     await invalidate_pending_confirmations(session, cart.id)
 
+    items = [
+        {
+            "dish_id": dish.id,
+            "name": dish.name,
+            "unit_price_paise": dish.price_paise,
+            "quantity": item.quantity,
+            "line_total_paise": dish.price_paise * item.quantity,
+        }
+        for item, dish in sorted(pairs, key=lambda p: p[1].id)
+    ]
     snapshot = {
         "restaurant_id": restaurant.id,
-        "items": [
-            {
-                "dish_id": dish.id,
-                "name": dish.name,
-                "unit_price_paise": dish.price_paise,
-                "quantity": item.quantity,
-                "line_total_paise": dish.price_paise * item.quantity,
-            }
-            for item, dish in sorted(pairs, key=lambda p: p[1].id)
-        ],
+        "items": items,
         "subtotal_paise": totals.subtotal_paise,
         "fee_paise": totals.fee_paise,
         "tax_paise": totals.tax_paise,
@@ -132,6 +140,7 @@ async def preview_order(session: AsyncSession, ctx: UserContext) -> PreviewResul
         restaurant_id=restaurant.id,
         eta_minutes=eta.eta_minutes,
         travel_unavailable=eta.travel_unavailable,
+        items=items,
     )
 
 
@@ -196,8 +205,21 @@ async def record_approval(
 
 
 async def place_order(
-    session: AsyncSession, ctx: UserContext, raw_confirmation_id: str
+    session: AsyncSession,
+    ctx: UserContext,
+    raw_confirmation_id: str,
+    *,
+    allow_implicit_approval: bool = False,
+    high_value_ack: bool = False,
 ) -> Order:
+    """Place an order for a previewed confirmation.
+
+    Default (Genie/UI internal path): a live approval recorded via
+    ``record_approval`` is required. MCP external path
+    (``allow_implicit_approval=True``, DEC-011): the caller's explicit
+    place invocation creates the approval record atomically here;
+    high-value totals additionally require ``high_value_ack=True``.
+    """
     confirmation = await _owned_live_confirmation(
         session, ctx, raw_confirmation_id, lock=True
     )
@@ -211,10 +233,34 @@ async def place_order(
             .with_for_update()
         )
     ).scalar_one_or_none()
-    if approval is None or approval.user_id != ctx.user_id:
-        raise ConflictError("no live approval for this confirmation")
-    if approval.expires_at <= _now():
-        raise ConflictError("approval expired")
+    if approval is not None and approval.user_id != ctx.user_id:
+        approval = None
+    high = is_high_value(confirmation.total_paise)
+    if approval is None:
+        if not allow_implicit_approval:
+            raise ConflictError("no live approval for this confirmation")
+        if high and not high_value_ack:
+            raise RuleViolationError(
+                "high-value acknowledgement required for orders above Rs 2,000"
+            )
+        approval = OrderApproval(
+            confirmation_id=confirmation.id,
+            user_id=ctx.user_id,
+            expires_at=confirmation.expires_at,
+            high_value_ack_at=_now() if high else None,
+        )
+        session.add(approval)
+        await session.flush()
+    else:
+        if approval.expires_at <= _now():
+            raise ConflictError("approval expired")
+        if high and approval.high_value_ack_at is None:
+            if not (allow_implicit_approval and high_value_ack):
+                raise RuleViolationError(
+                    "high-value acknowledgement required for orders above Rs 2,000"
+                )
+            approval.high_value_ack_at = _now()
+            await session.flush()
 
     cart = await _locked_cart(session, ctx)
     if cart.version != confirmation.cart_version:
