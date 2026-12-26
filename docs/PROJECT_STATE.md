@@ -1,0 +1,211 @@
+# Project State — Twiggy + Genie
+
+## Last verified
+
+2026-12-26 — Phase 0 read-only audit + Phase 1A foundation + Phase 1B local
+migration + Phase 2A catalogue validation/seeder (dry-run) + Phase 2B local seed + Phase 3A auth core code + Phase 3B migration/auth tests + Phase 4A domain models/rules + Phase 4B commerce services + Phase 5 simulator (see ARCH Rev 5,
+`ARCHITECTURE.md` §27, and `DECISIONS.md` DEC-001…DEC-007). Hybrid DB
+decision: local Postgres.app for development, Neon deferred to the
+deployment phase under separate approval. First git commit deferred by
+owner decision — repo still has 0 commits.
+
+## Implemented and verified
+
+- FastAPI app skeleton: `GET /health` (200, shape preserved) and
+  `GET /ready` (honest 503 `not_configured` / `unreachable`, never faked).
+- Settings via Pydantic Settings (`SecretStr` secrets); missing
+  `DATABASE_URL` fails validation; secret absent from `repr`.
+- Lazy async engine/session factory (importing the app needs no DB).
+- Model registration for the 4 scaffold tables: `users`, `user_profiles`,
+  `restaurants`, `dishes`.
+- Alembic scaffolding (`alembic.ini`, async `env.py`, `script.py.mako`)
+  and hand-written initial migration `0001_initial.py`.
+- structlog logging setup with secret-key redaction.
+- `.env.example` completed with placeholder keys only.
+- Local dev database `twiggy_genie_dev` created on Postgres.app
+  PostgreSQL 19 (`localhost:5432`); `backend/.env` written (gitignored,
+  verified via `git check-ignore`) with the local `DATABASE_URL`.
+- Migration `0001` applied to that local DB: `alembic current` =
+  `0001 (head)`; tables `users`, `user_profiles`, `restaurants`,
+  `dishes` (+ `alembic_version`), indexes, PK/FK/check constraints
+  verified via `psql \dt` / `\d dishes`. No rows seeded.
+- `GET /ready` returns 200 `{"status": "ready", "database": "ok"}`
+  against the local DB (via TestClient).
+- Phase 2A: catalogue validator (`catalogue/validation.py`) and idempotent
+  seeder (`catalogue/seeder.py`, `scripts/seed_catalogue.py`) implemented
+  and dry-run verified. Real dataset validates clean: 120 restaurants,
+  3,000 dishes, 430 spice-zero, prices ₹92–706, JSON/CSV ID sets agree.
+  Exact `Decimal` rupees→paise (floats rejected). Dry-run against the
+  empty local DB reports insert=120/3,000, update=0, unchanged=0, and DB
+  row counts confirmed still 0/0 afterwards.
+- Phase 2B: catalogue seeded into local `twiggy_genie_dev` under
+  `APPROVE SEED` — inserted 120 restaurants / 3,000 dishes, verified by
+  DB queries (ID ranges R001–R120/D0001–D3000, 25 dishes/restaurant,
+  430 spice-zero, 9 closed, `D0001.price_paise=34300`, 8 injection
+  descriptions preserved verbatim). Rerun is a verified no-op
+  (inserted=0, updated=0, unchanged=120/3,000). One seeder fix was made
+  in this unit: ratings normalised to `Decimal` so DB `Numeric` values
+  compare equal on rerun (float `4.1 != Decimal('4.10')`).
+- Phase 3A (code only, DEC-008): `auth_tokens` model, opaque-token
+  service (SHA-256 hash-at-rest, expiry/revocation), frozen
+  `UserContext` + bearer dependency (identity only from token lookup),
+  profile service (diet incl. `eggetarian`, allergen vocabulary, exact
+  budget conversion, `profile_version` increment), gated
+  `POST /api/eval/token` (404 unless `EVAL_TOKEN_ENABLED=true`;
+  in-memory rate limiter), protected `GET/PATCH /api/profile`, migration
+  `0002` (written, **not applied** — DB still at `0001`), demo-user
+  script. DB-backed auth tests written in
+  `tests/integration/test_auth.py`, runnable only after Phase 3B.
+- Phase 3B: migration `0002` applied to local `twiggy_genie_dev`
+  (`alembic current` = `0002 (head)`; `auth_tokens` schema verified via
+  `psql`). DB-backed auth tests pass against real PostgreSQL: eval-token
+  round-trip, hash-only storage, spoofed `user_id` ignored, expiry
+  enforcement, cross-user isolation, profile version increment.
+  Rollback proof executed: `downgrade 0001` dropped only `auth_tokens`
+  (catalogue 120/3,000 verified intact), re-`upgrade head` restored it;
+  final state `0002 (head)` with 0 token rows (8 disposable eval users
+  created by the tests remain in the dev DB, without tokens).
+- Phase 4A (code only, DEC-009): cart/cart_item, order_confirmation/
+  order_approval, order/order_item/order_status_history models;
+  deterministic `domain/rules.py` (DEC-002 diet matrix, allergens,
+  availability, paise totals, high-value >₹2,000, DEC-003 ETA) and
+  domain exceptions; migration `0003` written but **not applied**
+  (local DB still at `0002`, heads = `0003`, offline SQL shows the 7
+  new tables). Metadata now registers all 12 app tables.
+- Phase 4B: migration `0003` applied locally (`0003 (head)`, 12 tables);
+  shared commerce services implemented — restaurant search, menus,
+  cart add/view/set/remove with locked cart + pending-preview
+  invalidation, preview (hashed confirmation, snapshot, TTL),
+  approval (version-bound, high-value ack gate), atomic placement
+  (order + item snapshots + history, consumes confirmation/approval,
+  clears cart), track/cancel (DEC-009 policy). Services flush only;
+  callers own commit. Service-level flow
+  search→menu→add→preview→approve→place→track verified incl. allergen/
+  diet/closed traps, replay rejection, stale-profile invalidation.
+  Two bugs found+fixed during verification: missing `await` on
+  `_validated_lines` (preview + placement), and a test-side expired-ORM
+  access after rollback.
+- Phase 5: order simulator — pure state machine, `run_once` tick
+  (SKIP LOCKED batch claim, one step per tick, history per transition,
+  commit per batch) + poll loop in FastAPI lifespan (gated on settings,
+  clean stop-event shutdown); placement sets `next_transition_at`
+  (DEC-010 delays 30/60/90/120s, poll 2s). Verified: long-overdue order
+  still advances one step, full chain to DELIVERED with 5 history rows,
+  cancelled orders never advance, concurrent ticks create no duplicate
+  history, persisted state survives engine reset (restart recovery).
+
+### Test commands and observed results (2026-12-26, local)
+
+- `cd backend && uv run pytest tests/unit -q` → **6 passed**
+  (4 config tests in `tests/unit/test_config.py`, 2 health/readiness tests
+  in `tests/unit/test_health.py`).
+- `uv run alembic heads` → `0001 (head)`.
+- `uv run alembic upgrade head --sql` (offline) → SQL creates exactly
+  `users`, `user_profiles`, `restaurants`, `dishes` + 2 indexes.
+  **No migration has been run against any database.**
+- Import smoke test with dummy `DATABASE_URL` → app imports OK.
+- Phase 1B (2026-12-26): `CREATE DATABASE twiggy_genie_dev` →
+  `uv run alembic upgrade head` → `0001 (head)`;
+  `uv run pytest tests/unit tests/integration -q` → **7 passed**
+  (6 unit + 1 PostgreSQL integration test in
+  `tests/integration/test_db.py`, which skips cleanly with no DB configured).
+- Phase 2A (2026-12-26): `uv run pytest tests/unit -q` → **14 passed**;
+  `uv run python scripts/validate_dataset.py` → `VALID: no errors`;
+  `uv run python scripts/seed_catalogue.py --dry-run` → insert=120/3,000,
+  update=0, unchanged=0 (no writes; row counts verified 0/0).
+- Phase 2B (2026-12-26): `uv run python scripts/seed_catalogue.py --apply`
+  → inserted=120/3,000; `uv run pytest tests/unit tests/integration -q`
+  → **18 passed** (14 unit + `test_db` + 3 seeder integration tests,
+  including rerun idempotency).
+- Phase 3A (2026-12-26): `uv run pytest tests/unit -q` → **28 passed**;
+  `uv run alembic heads` → `0002 (head)` while `alembic current` on the
+  local DB remains `0001` (migration not run); offline SQL includes
+  `auth_tokens`; eval endpoint returns 404 with default settings in a
+  smoke test. DB-backed auth integration tests not run in 3A.
+- Phase 3B (2026-12-26): `uv run alembic upgrade head` → `0002 (head)`;
+  `uv run pytest tests/unit tests/integration -q` → **39 passed**
+  (28 unit + 11 integration incl. 7 auth tests); then
+  `downgrade 0001` → table absent → `upgrade head` → `0002 (head)`;
+  `test_db.py` re-passed; smoke: `/health` 200, `/ready` 200 ok,
+  eval endpoint 404 by default, `/api/profile` without auth 401.
+- Phase 4A (2026-12-26): `uv run pytest tests/unit -q` → **63 passed**
+  (35 new domain-rule tests incl. full diet matrix); `uv run alembic
+  heads` → `0003 (head)`; offline SQL creates the 7 Phase 4 tables;
+  `alembic current` on local DB still `0002` (not applied).
+- Phase 4B (2026-12-26): `uv run alembic upgrade head` → `0003 (head)`;
+  `uv run pytest tests/unit tests/integration -q` → **80 passed**
+  (63 unit + 17 integration incl. 6 commerce-service tests). Catalogue
+  counts intact after tests (120/3,000; test orders accumulate in dev DB).
+- Phase 5 (2026-12-26): `uv run pytest tests/unit tests/integration -q`
+  → **87 passed** (67 unit + 20 integration incl. 3 simulator tests);
+  lifespan smoke with worker
+  enabled: `/health` 200, `/ready` ok, clean shutdown.
+
+## Implemented but not verified
+
+- `Dish`/`Restaurant`/`User`/`UserProfile` schema is migrated and the
+  catalogue is seeded in the local dev DB, but no model behaviour beyond
+  schema/seeder has been exercised (no services use these models yet).
+- MCP SDK 2.4.1 is locked but its auth/stateless HTTP APIs are unverified
+  against current official docs (OQ-13/OQ-14).
+- Neon (deployment DB) is not provisioned; pooled-vs-direct endpoint and
+  SSL requirements are unverified until the deployment phase.
+
+## Not implemented
+
+- Password signup/login (deferred, DEC-008 Phase 3C decision). Token auth
+  is migration-backed (`0002` applied locally) and DB-verified (3B);
+  browser session cookies/CSRF for the React UI remain Phase 8 design.
+- MCP server/tools (Phase 6), Genie agent (Phase 7), REST/UI routes for
+  commerce/SSE (Phase 8). Commerce services, models (migrations applied
+  locally), domain rules, and the simulator exist (Phases 4–5) but no
+  adapter exposes them over MCP yet; REST exposes only auth/profile/health.
+- REST surface beyond health/readiness/profile/auth, SSE, React product UI (still the
+  Vite counter template), evaluation harness (0/40 intents run), deployment.
+
+## Tests
+
+- Unit: 67 passed (63 through Phase 4A + 4 state-machine tests). Integration: 20 passed
+  (`test_db.py` round-trip; `test_seeder.py` counts/idempotency;
+  `test_auth.py` 7 DB-backed auth/security tests;
+  `test_commerce_services.py` 6 flow/trap tests; `test_simulator.py`
+  3 tests). Contract/evaluation suites: no tests yet. Frontend: no tests,
+  build not re-run in Phase 1A–5.
+
+## Blockers / risks
+
+- B4: eval-token defaults/expiry and signup/login endpoint shapes are not
+  in the problem statement (OQ-02); static scaffold token must be replaced.
+- B5/B7: fees/taxes, confirmation TTL, cancellation cutoff are working
+  assumptions only (DEC-006), not evaluator-verified.
+- B8: LLM provider/orchestration unselected pending verified spike (OQ-15).
+- Local dev PostgreSQL is configured and migration-verified
+  (Postgres.app 19, `twiggy_genie_dev`); Neon is deferred to deployment.
+  `ARRAY` columns require PostgreSQL (SQLite cannot be used for those
+  models).
+- Repo has no commits yet; everything is untracked. GitHub-public and
+  deployment requirements are unmet.
+- Stray duplicate file `backend/src/twiggy_genie/db/models/Untitled`
+  (byte-identical to `dish.py`) still present — removal needs its own patch.
+
+## Next proposed work unit
+
+Commit #1 (separate `APPROVE COMMIT`): commit the Phases 0–5 baseline
+(all non-ignored untracked files; `backend/.env`, `.venv`, `node_modules`,
+`dist`, caches excluded) after owner reviews `git status` + staged diff.
+Then Phase 6: MCP server — begins with official MCP SDK 2.4.1 docs
+verification + design decisions (external-client place_order consent
+semantics, search closed-restaurant listing) presented before any code.
+Password signup/login remains a Phase 3C decision (DEC-008).
+
+## Phase-exit revision checkpoint (repeat after every phase)
+
+At each phase exit, before proposing the next phase, answer in
+`PROJECT_STATE.md` + the phase report:
+1. Traceability: which final-goal/rubric items moved, with evidence?
+2. Decisions revisited: any DEC/ARCH statement now contradicted by code,
+   tests, or evaluator evidence? Record amendments in DECISIONS.md.
+3. Wrong/risky choices found: rectify via a new DEC + scoped patch,
+   never silently.
+4. Missing additions: contracts, tests, docs, or deploy steps not yet planned?
+5. Commit: exact files/message proposed; commit only on `APPROVE COMMIT`.

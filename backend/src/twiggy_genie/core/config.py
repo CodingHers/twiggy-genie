@@ -1,0 +1,44 @@
+from functools import lru_cache
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    app_env: str = "development"
+
+    database_url: SecretStr
+
+    mcp_bearer_token: SecretStr | None = None
+
+    llm_api_key: SecretStr | None = None
+    llm_base_url: str | None = None
+    llm_model: str | None = None
+
+    # Phase 1A scaffold placeholders. Defaults are not evaluator contract
+    # values (see DEC-005/DEC-006); they exist so config validation can be
+    # tested before the auth phase implements the real behaviour.
+    llm_provider: str | None = None
+    eval_token_enabled: bool = False
+    token_expiry_minutes: int = 60
+    mcp_allowed_hosts: str | None = None
+    confirmation_ttl_minutes: int = 5  # DEC-006 working assumption, not contract
+
+    # Order simulator (Phase 5, DEC-010 working assumptions, not contract).
+    simulator_enabled: bool = True
+    simulator_poll_seconds: float = 2.0
+    order_accepted_delay_seconds: int = 30
+    order_preparing_delay_seconds: int = 60
+    order_out_for_delivery_delay_seconds: int = 90
+    order_delivered_delay_seconds: int = 120
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

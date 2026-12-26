@@ -1,0 +1,123 @@
+{
+    "$schema": "https://opencode.ai/config.json",
+
+    "instructions": [
+    "project docs/instruction.md"
+    ],
+  
+    "permissions": [
+      // Default: ask before any operation not explicitly allowed below.
+      {
+        "action": "*",
+        "resource": "*",
+        "effect": "ask"
+      },
+  
+      // Allow read-only project investigation.
+      {
+        "action": "read",
+        "resource": "*",
+        "effect": "allow"
+      },
+      {
+        "action": "glob",
+        "resource": "*",
+        "effect": "allow"
+      },
+      {
+        "action": "grep",
+        "resource": "*",
+        "effect": "allow"
+      },
+  
+      // Never let the agent read common secret files.
+      {
+        "action": "read",
+        "resource": "*.env",
+        "effect": "deny"
+      },
+      {
+        "action": "read",
+        "resource": "*.env.*",
+        "effect": "deny"
+      },
+      {
+        "action": "read",
+        "resource": "*.pem",
+        "effect": "deny"
+      },
+      {
+        "action": "read",
+        "resource": "*.key",
+        "effect": "deny"
+      },
+      {
+        "action": "read",
+        "resource": "*credentials*",
+        "effect": "deny"
+      },
+      {
+        "action": "read",
+        "resource": "*secret*",
+        "effect": "deny"
+      },
+  
+      // The example environment file is safe to read.
+      {
+        "action": "read",
+        "resource": "*.env.example",
+        "effect": "allow"
+      },
+  
+      // Every modification requires approval.
+      {
+        "action": "edit",
+        "resource": "*",
+        "effect": "ask"
+      },
+  
+      // Every terminal command requires approval.
+      {
+        "action": "shell",
+        "resource": "*",
+        "effect": "ask"
+      },
+  
+      // Ask before accessing anything outside the project.
+      {
+        "action": "external_directory",
+        "resource": "*",
+        "effect": "ask"
+      },
+  
+      // Disable independent subagents initially.
+      {
+        "action": "subagent",
+        "resource": "*",
+        "effect": "deny"
+      },
+  
+      // Ask before using skills, external web tools or MCP tools.
+      {
+        "action": "skill",
+        "resource": "*",
+        "effect": "ask"
+      },
+      {
+        "action": "webfetch",
+        "resource": "*",
+        "effect": "ask"
+      },
+      {
+        "action": "websearch",
+        "resource": "*",
+        "effect": "ask"
+      },
+      {
+        "action": "question",
+        "resource": "*",
+        "effect": "allow"
+      }
+    ]
+  }
+  

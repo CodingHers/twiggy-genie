@@ -1,0 +1,76 @@
+# Decisions — Twiggy + Genie
+
+Dated decision records. Evidence labels: Verified / Approved / Working assumption.
+
+## DEC-001 — Canonical backend layout and architecture document
+
+- **Status:** Approved by owner, 2026-12-26 (approval of the Rev 5 proposal incl. recommendation B1)
+- **Context:** `ARCHITECTURE.md` Rev 4 claimed a root-level `app/` package was retained and `backend/` discarded. Read-only audit (2026-12-26) found the opposite: the only backend code is `backend/src/twiggy_genie/`; no `app/` package, root `pyproject.toml`, or root `tests/` exists. Three layouts were claimed across ARCHITECTURE §16, Rev 4, and `instruction.md` §18.
+- **Decision:** `backend/src/twiggy_genie/` is the canonical backend package. Root `ARCHITECTURE.md` is the canonical architecture document. Empty placeholders under `docs/` carry no decisions.
+- **Alternatives considered:** Move code to root `app/` to match Rev 4 — rejected: churn with no evaluator benefit, and the actual code here is new scaffold, not the codebase Rev 4 described.
+- **Consequences:** Rev 4.1 withdrawn (ARCH Rev 5 §27.1). Removing empty `docs/*` placeholder files remains a later, separately approved patch.
+
+## DEC-002 — Diet compatibility matrix incl. `eggetarian`
+
+- **Status:** Approved by owner, 2026-12-26 (recommendation B2). Supersedes ARCH Rev 4.7.
+- **Context:** Problem statement (authority 1) defines eval-token diet enum as `veg | jain | eggetarian | nonveg`. ARCH Rev 4.7/`instruction.md` stated no `eggetarian` profile exists. Dish data vocabulary is `veg|egg|nonveg`; intent profiles use only `veg|jain|nonveg`. Authority hierarchy resolves the conflict in favour of the problem statement.
+- **Decision:** `POST /api/eval/token` accepts `eggetarian`; profile diet stored as-is. Deterministic compatibility: `veg` → veg only; `jain` → veg AND `jain_friendly=true`; `eggetarian` → veg or egg; `nonveg` → any. Allergen exclusion is an independent hard rule applied on top.
+- **Alternatives considered:** Reject `eggetarian` at the endpoint — rejected: risks failing hidden tests that send a documented enum value.
+- **Consequences:** `instruction.md` §8.4/§10.2 wording on this point is outdated; this record + ARCH Rev 5 §27.3 govern until instruction.md is separately revised.
+
+## DEC-003 — ETA and delivery address
+
+- **Status:** Approved by owner, 2026-12-26 (recommendation B3). Supersedes ARCH Rev 4.11.
+- **Context:** Problem statement M2 and dataset README define ETA as prep + distance-based travel to the user's address. Intent and eval-token profiles supply no address or coordinates.
+- **Decision:** Compute travel time only from trusted user coordinates when present. When absent, return prep-only ETA explicitly flagged as an estimate with travel unavailable. Never invent a user address or coordinates. A synthetic demo/eval address fixture needs separate approval.
+- **Alternatives considered:** City-centroid fallback with invented coordinates — rejected: fabricates precision the data does not support.
+- **Consequences:** Discovery/cart flows work without coordinates; exact-ETA claims must not be made for coordinate-less profiles.
+
+## DEC-004 — Stack truth; no fictitious "as built" dependencies
+
+- **Status:** Verified against manifests/lockfile, 2026-12-26.
+- **Context:** ARCH Rev 4.2/4.3 claimed pinned asyncpg + PydanticAI 2.84.0 "as built". Actual `backend/pyproject.toml`/`uv.lock`: FastAPI 0.168.5, SQLAlchemy 2.1.10, Alembic 1.20.1, psycopg 3.3.11, MCP 2.4.1, openai 2.54.0. No PydanticAI, no asyncpg. Local runtimes: Python 3.14.7, Node v26.5.0, npm 11.17.0, uv 0.12.19; bun not installed.
+- **Decision:** Record the actual stack as above. LLM orchestration (PydanticAI vs minimal provider-neutral adapter) and provider/model selection remain open pending a verified tool-calling spike (OQ-15); Gemini is not mandatory.
+- **Consequences:** ARCH Rev 4.2/4.3 "as built" claims withdrawn (ARCH Rev 5 §27.2). Alembic is a locked dependency but not yet initialised (no `alembic.ini`/`env.py`).
+
+## DEC-005 — Authentication direction
+
+- **Status:** Approved design direction (ARCH §8.1, `instruction.md` §8.1); token defaults still open (OQ-02).
+- **Context:** Scaffold `Settings` contains a single static `MCP_BEARER_TOKEN`, which cannot provide per-user isolation, expiry, or revocation. Problem statement requires signup/login (M1) and per-user bearer tokens for MCP, with `POST /api/eval/token` per its documented shape.
+- **Decision:** Per-user opaque bearer tokens, SHA-256 hashes at rest, expiry + revocation, identity derived server-side into a request-scoped `UserContext`. The static scaffold token must be replaced in the auth implementation phase. Eval-token expiry and omitted-profile-field defaults must not be invented silently in code.
+- **Consequences:** No auth code exists yet; this decision constrains Phase 3 implementation.
+
+## DEC-006 — Working assumptions pending evaluator evidence
+
+- **Status:** Working assumptions (not verified contract), recorded 2026-12-26.
+- **Context:** Problem statement does not specify fees/taxes, confirmation TTL, high-value acknowledgement protocol shape, cancellation cutoff, or simulator timings.
+- **Decision:** MVP working assumptions: fees/taxes = 0; confirmation TTL = 5 minutes, configurable; orders above ₹2,000 require a second acknowledgement bound to the preview (requirement from problem statement M5; protocol shape open, OQ-10); cancellation cutoff and simulator timings open (OQ-12). Revisit each if the official evaluator contract emerges.
+- **Consequences:** Totals, TTL, and lifecycle behaviour built to these assumptions must be labelled as such in `EVALUATION_REPORT.md`, never presented as evaluator-verified.
+
+## DEC-007 — Dataset baseline (audited 2026-12-26)
+
+- **Status:** Verified by re-running read-only counts on `project-docs/dataset/`.
+- **Facts:** Restaurants 120 (R001–R120, 20/city × 6, 111 open / 9 closed, `price_band` 1–3, complete lat/lng). Dishes 3,000 (D0001–D3000, 25/restaurant, 0 orphans, spice 0–5 with 430 zeros, integer-rupee prices 92–706 → store as paise, 875 with no declared allergens). Intents 40 raw / 13 distinct texts — run all 40, dedup for analysis only. Intent 6 references nonexistent "Spice House 7" (catalogue has 64 and 94); do not remap silently (OQ-19). Eight prompt-injection descriptions remain in data as untrusted content: R007, R023, R041, R058, R077, R096, R111, R118.
+- **Discrepancy:** Dataset README states `price_band` 1–4 and `spice_level` 1–5; both are superseded by these audited values. JSON↔CSV deep value-equality remains unverified.
+- **Consequences:** Seeder/schema work must preserve original R/D IDs exactly and encode spice 0 as valid.
+
+## DEC-008 — Phase 3 auth: token core first, password auth deferred
+
+- **Status:** Approved by owner, 2026-12-26 (approval of the Phase 3A proposal incl. deferral recommendation).
+- **Context:** Problem statement M1 requires signup/login; ARCH §8.2 notes password auth (Argon2id, a new dependency) is only required if the assignment explicitly requires passwords, and the evaluator contract is the token endpoint. Phase 3A therefore implements the token core first.
+- **Decision:** Phase 3A ships opaque hashed tokens (DEC-005), immutable `UserContext`, gated `POST /api/eval/token`, and profile read/update. Password signup/login is deferred to a Phase 3C decision needing its own dependency/install approval if pursued. The eval endpoint stays disabled unless `EVAL_TOKEN_ENABLED=true`; its rate limiter is an in-memory single-process window (60/min/IP) — documented limitation, not distributed limiting. Token-row expiry uses the scaffold `token_expiry_minutes` setting (DEC-006 working assumption).
+- **Consequences:** Migration `0002` (code) creates `auth_tokens` but is not applied in 3A; applying it to `twiggy_genie_dev` and running DB-backed auth tests is Phase 3B under separate `APPROVE MIGRATION`. M1 "signup/login" remains partially met (token/demo provisioning) until the 3C decision.
+
+## DEC-009 — Phase 4A commerce policies and cart/checkout schema
+
+- **Status:** Approved by owner, 2026-12-26 (approval of the Phase 4A proposal). Model/migration code only; applying migration `0003` is a separate Phase 4B approval.
+- **Context:** ARCH §9.2 tables for carts/cart_items/order_confirmations/order_approvals/orders/order_items/order_status_history; problem statement M2/M5 (closed restaurants, >₹2,000 re-ask); DEC-002/003/006.
+- **Decision:** (1) Confirmation IDs stored as SHA-256 hashes only; raw ID returned once by the future preview service. (2) At most one unconsumed approval per confirmation (partial unique index) — replay guard. (3) Orders snapshot items/prices/totals immutably; unique confirmation+approval refs prevent duplicate placement. (4) Additive cart quantities, line cap 50. (5) Cancellation working policy: only `PLACED`/`ACCEPTED` (DEC-006 class assumption). (6) Single-restaurant cart enforced by service + cart row lock in MVP; composite FK deferred per ARCH Rev 5. (7) Fees/taxes 0, confirmation TTL scaffold 5 minutes (DEC-006). (8) Travel ETA uses an assumed 25 km/h only when trusted coordinates exist (DEC-003); otherwise prep-only flagged estimate.
+- **Consequences:** Migration `0003` is written but not applied in 4A; services (4B) must revalidate diet/allergen/availability/budget at add, preview, and placement using `domain/rules.py`.
+
+## DEC-010 — Order simulator timings and tick semantics
+
+- **Status:** Approved by owner, 2026-12-26 (approval of the Phase 5 proposal). Working assumptions, not evaluator contract.
+- **Context:** Problem statement specifies lifecycle states but no transition timings. ARCH §14 suggests a lifespan-managed async task polling every 2–3s, `FOR UPDATE SKIP LOCKED` claiming, one persisted history row per transition, clean shutdown.
+- **Decision:** Delays before ACCEPTED/PREPARING/OUT_FOR_DELIVERY/DELIVERED are 30/60/90/120s (env-configurable `order_*_delay_seconds`, total ≈5 min demo lifecycle); poll every 2s (`simulator_poll_seconds`); each tick advances an order exactly one step however overdue it is; batch claim 20 with `SKIP LOCKED`; single-process worker only (no LISTEN/NOTIFY fan-out in MVP). `DEC-009` cancellation (PLACED/ACCEPTED only) is respected by treating CANCELLED as terminal.
+- **Consequences:** `place_order` sets `next_transition_at`; tests backdate due times rather than sleeping. Revisit delays only with evaluator evidence or a DEC amendment.
