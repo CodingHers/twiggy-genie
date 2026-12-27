@@ -22,6 +22,7 @@ from twiggy_genie.domain.exceptions import ConflictError, NotFoundError, RuleVio
 from twiggy_genie.domain.rules import (
     Totals,
     compute_totals,
+    effective_max_total_paise,
     estimate_eta,
     is_high_value,
 )
@@ -45,6 +46,7 @@ class PreviewResult:
     eta_minutes: int
     travel_unavailable: bool
     items: list[dict]
+    eta_basis: str = "travel_unavailable"
 
 
 def _hash(raw: str) -> str:
@@ -78,9 +80,12 @@ async def preview_order(
 ) -> PreviewResult:
     cart = await _locked_cart(session, ctx)
     pairs, restaurant, totals = await _validated_lines(session, ctx, cart)
-    if max_total_paise is not None and totals.total_paise > max_total_paise:
+    # DEC-017: hard cap = stricter of the explicit preview maximum and the
+    # profile budget.
+    cap = effective_max_total_paise(max_total_paise, ctx.default_budget_paise)
+    if cap is not None and totals.total_paise > cap:
         raise RuleViolationError(
-            f"cart total {totals.total_paise} exceeds maximum {max_total_paise}"
+            f"cart total {totals.total_paise} exceeds maximum {cap}"
         )
 
     await invalidate_pending_confirmations(session, cart.id)
@@ -127,8 +132,9 @@ async def preview_order(
         max(d.prep_minutes for _i, d in pairs),
         restaurant.lat,
         restaurant.lng,
-        None,
-        None,
+        ctx.user_lat,
+        ctx.user_lng,
+        basis=ctx.eta_basis,
     )
     return PreviewResult(
         confirmation_id=raw_id,
@@ -141,6 +147,7 @@ async def preview_order(
         eta_minutes=eta.eta_minutes,
         travel_unavailable=eta.travel_unavailable,
         items=items,
+        eta_basis=eta.basis,
     )
 
 
@@ -271,6 +278,12 @@ async def place_order(
     pairs, restaurant, totals = await _validated_lines(session, ctx, cart)
     if totals.total_paise != confirmation.total_paise:
         raise ConflictError("cart total changed since preview; preview again")
+    # DEC-017 recheck: the profile-budget hard cap binds at placement too.
+    cap = effective_max_total_paise(None, ctx.default_budget_paise)
+    if cap is not None and totals.total_paise > cap:
+        raise RuleViolationError(
+            f"cart total {totals.total_paise} exceeds maximum {cap}"
+        )
 
     from twiggy_genie.simulator.worker import delays_from_settings
 

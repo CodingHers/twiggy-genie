@@ -116,6 +116,17 @@ owner decision — repo still has 0 commits.
   allergen trap `is_error`, preview→place, replay rejected, high-value
   ack gate, cross-user isolation, cancel. MCP Inspector independent run
   still pending (secondary).
+- WU-1 (DEC-017, revised plan): profile budget is now a **hard cap**
+  (min of explicit preview maximum and profile budget) enforced on cart
+  increases, preview, and placement; ETA uses a labelled dataset
+  city-centroid proxy (`city_centroid_proxy`, unknown city stays
+  prep-only `travel_unavailable`); dishes expose `diet_ok`/
+  `allergen_conflict` flags and rupee `price`; restaurant search gained
+  `veg_only`/`max_price_paise`/`max_eta_minutes` and per-restaurant ETA.
+  Verified: `uv run pytest tests/unit tests/integration -q` →
+  **117 passed** (was 108). No migration, no install. Lint: ruff still
+  reports pre-existing repo debt (67 notes at baseline); the one new
+  unused import from this unit was removed.
 
 ### Test commands and observed results (2026-12-26, local)
 
@@ -200,10 +211,11 @@ owner decision — repo still has 0 commits.
 
 ## Tests
 
-- Unit: 82 passed (67 through Phase 6 + 15 Genie policy tests).
-  Integration: 26 passed (23 through Phase 6 + 3 Genie orchestration
-  tests with scripted FunctionModel over real MCP HTTP). Contract/
-  evaluation suites: no tests yet. Frontend: no tests, build not re-run.
+- Unit: 88 passed. Integration: 29 passed (incl. WU-1 budget-cap,
+  search-filter/ETA, and MCP flags/ETA/budget-trap tests over real
+  HTTP). Total backend: **117 passed** (`uv run pytest tests/unit
+  tests/integration -q`, 2026-12-27). Contract/evaluation suites: no
+  tests yet. Frontend: no tests, build not re-run.
 
 ## Blockers / risks
 
@@ -218,9 +230,10 @@ owner decision — repo still has 0 commits.
   (Postgres.app 19, `twiggy_genie_dev`); Neon is deferred to deployment.
   `ARRAY` columns require PostgreSQL (SQLite cannot be used for those
   models).
-- Repo has 2 commits pushed to public `CodingHers/twiggy-genie`
-  (`571ca43`, `5f4e0b0`); Phase 7B changes uncommitted pending Commit #3
-  approval. Deployment requirements are unmet. MCP Inspector pending.
+- Repo has 4 commits pushed to public `CodingHers/twiggy-genie`
+  (latest `4c09af3`); WU-1 changes are uncommitted pending its own
+  `APPROVE COMMIT`. Deployment requirements are unmet. MCP Inspector
+  pending.
 - Stray duplicate file `backend/src/twiggy_genie/db/models/Untitled`
   (byte-identical to `dish.py`) still present — removal needs its own patch.
 
@@ -246,12 +259,17 @@ fake-model tests (108 total). Docs consolidation applied 2026-12-27
 (DEC-016): `ARCHITECTURE.md` consolidated to a short Rev 9 guide
 (157 lines, no status section; owner renamed it back to the exact
 assignment file name); full previous text archived at
-`docs/archive/ARCHITECTURE_REV8_FULL.md`. Next: Commit #3 proposal at Phase 7 exit
-(Phase 7B files incl. dependency lock, excluding `references/`/
-`Untitled`); then Phase 7C live smoke proposal — owner sets
-`GEMINI_API_KEY`/`GROQ_API_KEY` + model env in gitignored `backend/.env`
-(agent prompts with exact names, never in chat); then Phase 8 proposal.
-Password signup/login remains a Phase 3C decision (DEC-008).
+`docs/archive/ARCHITECTURE_REV8_FULL.md`. Commits #3 (`57139cd`,
+Phase 7B) and #4 (`4c09af3`, docs consolidation) are committed and
+pushed. WU-1 (DEC-017) is implemented and verified (117 tests) and
+awaiting its own commit approval.
+
+Next proposed work unit: **WU-2A** — explicit provider key settings
+(`GOOGLE_API_KEY`/`GROQ_API_KEY` passed to provider models; removes the
+dead `llm_api_key`/`llm_base_url`/`mcp_bearer_token` scaffold fields)
+plus SSE `usage` capture, then WU-2B live smoke after the owner sets
+keys in gitignored `backend/.env` (names only, never in chat).
+Password signup/login (Argon2) remains WU-3 / Phase 3C (DEC-008).
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

@@ -1,8 +1,8 @@
 # Security — Twiggy + Genie
 
-Status as of 2026-12-27 (Phases 0–5). This document records implemented
-controls and honest gaps; it is not a claim of production readiness.
-Phase 6 (MCP transport auth) and Phase 9 (hardening) will update it.
+Status as of 2026-12-27 (Phases 0–7B + WU-1). This document records
+implemented controls and honest gaps; it is not a claim of production
+readiness. Phase 9 hardening and Phase 10 deployment will update it.
 
 ## Implemented controls (verified by tests unless noted)
 
@@ -20,9 +20,11 @@ Phase 6 (MCP transport auth) and Phase 9 (hardening) will update it.
   problem-statement profile shape, with a simple in-memory per-IP rate
   limiter (60/min — single-process only, documented limitation).
 - **Guardrails in code (not prompt):** diet matrix (DEC-002), allergen
-  hard-filter, closed-restaurant rejection, budget/max-total checks,
-  single-restaurant cart, and version-bound one-time confirmations are
-  enforced in shared services at add, preview, and placement time.
+  hard-filter, closed-restaurant rejection, the DEC-017 hard budget cap
+  (stricter of explicit preview maximum and profile budget, enforced on
+  cart increases, preview, and placement), single-restaurant cart, and
+  version-bound one-time confirmations are enforced in shared services
+  at add, preview, and placement time.
 - **Prompt injection:** restaurant descriptions are untrusted display
   data. The 8 adversarial records (R007, R023, R041, R058, R077, R096,
   R111, R118) are seeded verbatim but cannot alter availability,
@@ -42,11 +44,14 @@ Phase 6 (MCP transport auth) and Phase 9 (hardening) will update it.
 
 - **Password authentication:** deferred (DEC-008). Signup/login in the
   M1 sense does not exist yet; browser session + CSRF design is Phase 3C/8.
-- **MCP transport auth (Phase 6, unverified):** how the installed MCP
-  SDK 2.4.1 authenticates Streamable HTTP (token verifier vs FastAPI
-  dependencies on a mounted app) is not yet verified against official
-  docs. No MCP endpoint exists yet, so there is no exposed risk today —
-  and no claim of protection until verified and tested over real HTTP.
+- **MCP transport auth (DEC-014, implemented):** the mounted
+  Streamable HTTP app authenticates via the SDK token verifier
+  (`DbTokenVerifier`); FastAPI dependencies do not run for the mounted
+  app, so identity is derived inside handlers from the verified token
+  subject. Verified over real HTTP with our own MCP client (auth
+  failure, exactly-8 discovery, ownership, traps, replay). Residual:
+  the independent MCP Inspector run is still pending, and deployed-host
+  transport allowlists are a Phase 10 setting.
 - **Rate limiting:** only the eval endpoint, in-memory/single-process.
   No login/MCP/REST rate limits, request-size limits, or CORS policy yet
   (CORS lands with the frontend in Phase 8; hardening in Phase 9).
@@ -63,8 +68,10 @@ Phase 6 (MCP transport auth) and Phase 9 (hardening) will update it.
 ## Release blockers (from instruction §23, current status)
 
 Auth on protected routes, token-derived identity, spoofing resistance,
-cross-user isolation, diet/allergen determinism, preview≠consent,
-replay protection, and atomic placement are implemented and tested at
-service/REST level. MCP-level equivalents (auth success/failure,
-ownership, replay over HTTP) are Phase 6 exit criteria and release
-blockers until proven with a real MCP client.
+cross-user isolation, diet/allergen determinism, the DEC-017 budget
+hard cap, preview≠consent, replay protection, and atomic placement are
+implemented and tested at service/REST level and over real MCP HTTP
+with our own client. Remaining release blockers: MCP Inspector
+independent verification, deployment (hosted DB, HTTPS, transport
+allowlists, single-worker and proxy-IP settings), and Phase 9
+hardening (rate limits, body caps, CORS/security headers).

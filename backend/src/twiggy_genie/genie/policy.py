@@ -7,7 +7,7 @@ MCP call). Arguments must match the mirrored schemas exactly — unknown
 fields (e.g. a spoofed user_id) are rejected before any execution.
 """
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 
 class _Strict(BaseModel):
@@ -19,6 +19,10 @@ class SearchRestaurantsArgs(_Strict):
     cuisine: str | None = None
     min_rating: float | None = None
     price_band: int | None = Field(default=None, ge=1, le=4)
+    # DEC-017 optional filters, mirrored from the MCP tool schema.
+    veg_only: StrictBool = False
+    max_price_paise: int | None = Field(default=None, gt=0)
+    max_eta_minutes: int | None = Field(default=None, gt=0)
 
 
 class GetMenuArgs(_Strict):
@@ -73,4 +77,6 @@ def validate_tool_call(name: str, args: object) -> dict:
         validated = ARG_MODELS[name].model_validate(args)
     except ValidationError as exc:
         raise PolicyRejection(f"invalid arguments for {name!r}: {exc.errors()}") from exc
-    return validated.model_dump(exclude_none=True)
+    # Drop unset optionals (None or schema defaults such as veg_only=False)
+    # so downstream calls only carry what the model actually asked for.
+    return validated.model_dump(exclude_none=True, exclude_defaults=True)

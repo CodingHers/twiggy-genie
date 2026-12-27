@@ -17,13 +17,14 @@ could use from Claude, ChatGPT, Gemini, or any MCP client.
 | Auth & profiles | ✅ Hashed opaque tokens, eval-token endpoint (gated), profile read/update. Password signup/login deferred (DEC-008) |
 | Catalogue | ✅ 120 restaurants / 3,000 dishes seeded locally from supplied dataset, original IDs preserved |
 | Order simulator | ✅ Persisted lifecycle PLACED → … → DELIVERED, one step per tick |
-| MCP server (`/mcp`) | 🚧 Phase 6 in progress — design decisions DEC-011/012/013 recorded |
-| Genie agent + frontend | ⏳ Phases 7–8 (frontend is still the Vite template) |
+| MCP server (`/mcp`) | ✅ Implemented: exactly 8 tools over authenticated Streamable HTTP, verified with our own Python MCP client (MCP Inspector run still pending) |
+| Genie agent + frontend | 🚧 Genie backend done with fake-model tests (Phase 7B); live-provider smoke and the React frontend are next (frontend is still the Vite template) |
 | Evaluation | ⏳ 0/40 intents run yet (Phase 9) — see `docs/EVALUATION_REPORT.md` |
 | Deployment | ⏳ Phase 10 (Neon/hosted DB planned; local Postgres for development) |
 
-Tests: `87 passed` at Phase 5 exit (67 unit + 20 integration). Commit
-#1: `571ca43` (Phases 0–5). See `docs/PROJECT_STATE.md` for the
+Tests: `117 passed` (unit + integration) after WU-1 (budget hard cap,
+city-centroid ETA, menu safety flags, search filters — DEC-017).
+Latest commit: `4c09af3`. See `docs/PROJECT_STATE.md` for the
 evidence-backed state and `docs/IMPLEMENTATION_CHECKLIST.md` for the
 phase plan.
 
@@ -52,7 +53,7 @@ cd backend
 uv sync
 uv run alembic upgrade head                       # migrations 0001-0003
 uv run python scripts/seed_catalogue.py --apply   # APPROVE SEED decision required in this project
-uv run pytest tests/unit tests/integration -q     # currently 87 passed
+uv run pytest tests/unit tests/integration -q     # currently 117 passed
 uv run uvicorn twiggy_genie.main:app --reload     # /health, /ready, /api/profile, /api/eval/token
 ```
 
@@ -84,8 +85,10 @@ cd backend && uv run python scripts/create_demo_user.py --diet veg --city Bengal
 # prints the raw token once; only its SHA-256 hash is stored
 ```
 
-Send it as `Authorization: Bearer <token>` for `/api/profile` today and
-for `/mcp` once Phase 6 lands.
+Send it as `Authorization: Bearer <token>` for `/api/profile` and for
+`/mcp` (all eight tools, per-user). The profile `budget` is a hard cap:
+cart increases, preview, and placement all reject totals above it
+(DEC-017).
 
 ## Dataset
 
@@ -102,8 +105,10 @@ cd backend && uv run python scripts/validate_dataset.py
 
 - Fees/taxes are 0 and confirmation TTL is 5 minutes — working
   assumptions (DEC-006), not evaluator-confirmed.
-- ETA is prep-only unless trusted user coordinates exist (DEC-003);
-  profiles currently carry none.
+- ETA travel uses trusted coordinates when present, otherwise a labelled
+  city-centroid proxy derived from the dataset's own restaurant
+  coordinates (`eta_basis`, DEC-017); profiles carry no personal
+  coordinates, and no address is ever invented.
 - Cancellation is allowed only in PLACED/ACCEPTED (DEC-009).
 - No password login, browser session, CORS, or frontend product UI yet
   (Phases 3C/8). No evaluation results yet (Phase 9). Not deployed.

@@ -76,12 +76,17 @@ async def _stop_server(server, task):
     await task
 
 
-async def _make_token(session, *, diet="veg", allergens=(), city="Bengaluru") -> str:
+async def _make_token(
+    session, *, diet="veg", allergens=(), city="Bengaluru", budget=None
+) -> str:
     user = User(is_eval=True)
     session.add(user)
     await session.flush()
     session.add(
-        UserProfile(user_id=user.id, diet=diet, allergens=list(allergens), city=city)
+        UserProfile(
+            user_id=user.id, diet=diet, allergens=list(allergens), city=city,
+            default_budget_paise=rupees_to_paise(budget) if budget else None,
+        )
     )
     await session.flush()
     raw = await issue_token(session, user.id, 60)
@@ -235,6 +240,59 @@ def test_high_value_ack_and_cancel_over_mcp():
                 cancelled = _rows(await client.call_tool(
                     "cancel_order", {"order_id": placed["id"]}))
                 assert cancelled["status"] == "CANCELLED"
+
+            await _with_client(port, token, _flow)
+        finally:
+            await _stop_server(server, task)
+
+    asyncio.run(_run())
+
+
+def test_menu_flags_search_eta_and_budget_trap_over_mcp():
+    """DEC-017 over real HTTP: dish safety flags, centroid ETA, budget trap."""
+    async def _run():
+        server, task, port = await _start_server()
+        try:
+            async with get_session_factory()() as session:
+                token = await _make_token(
+                    session, diet="veg", allergens=("peanut",), budget=400
+                )
+
+            async def _flow(client):
+                search = _rows(await client.call_tool(
+                    "search_restaurants", {"city": "Bengaluru"}))
+                assert search
+                assert all(r["eta_basis"] == "city_centroid_proxy" for r in search)
+                assert all(isinstance(r["eta_minutes"], int) for r in search)
+
+                menu = _rows(await client.call_tool(
+                    "get_menu", {"restaurant_id": "R001"}))
+                assert len(menu) == 25
+                for dish in menu:
+                    assert dish["price"] == dish["price_paise"] / 100
+                    assert dish["diet_ok"] == (dish["veg_type"] == "veg")
+                    assert dish["allergen_conflict"] == (
+                        "peanut" in dish["allergens"]
+                    )
+
+                # Budget trap: 2 x Rs 343 exceeds the Rs 400 profile budget.
+                trap = await client.call_tool(
+                    "add_to_cart", {"dish_id": D0001, "quantity": 2})
+                assert trap.is_error is True
+
+                cart = _rows(await client.call_tool(
+                    "add_to_cart", {"dish_id": D0001, "quantity": 1}))
+                assert cart["total_paise"] == 34300
+                assert cart["eta_basis"] == "city_centroid_proxy"
+
+                # Stricter explicit preview cap (Rs 300) beats the profile cap.
+                denied = await client.call_tool(
+                    "preview_order", {"max_total_paise": 30000})
+                assert denied.is_error is True
+
+                preview = _rows(await client.call_tool("preview_order", {}))
+                assert preview["total_paise"] == 34300
+                assert preview["eta_basis"] == "city_centroid_proxy"
 
             await _with_client(port, token, _flow)
         finally:

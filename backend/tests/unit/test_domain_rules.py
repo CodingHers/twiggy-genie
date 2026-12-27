@@ -4,6 +4,7 @@ from twiggy_genie.domain.rules import (
     allergen_conflict,
     compute_totals,
     diet_allows,
+    effective_max_total_paise,
     estimate_eta,
     is_high_value,
     is_orderable,
@@ -85,6 +86,15 @@ def test_within_budget():
     assert within_budget(10**12, None) is True
 
 
+def test_effective_max_total_paise_is_stricter_of_both_caps():
+    # DEC-017 hard cap: explicit preview maximum and profile budget.
+    assert effective_max_total_paise(None, None) is None
+    assert effective_max_total_paise(30000, None) == 30000
+    assert effective_max_total_paise(None, 50000) == 50000
+    assert effective_max_total_paise(30000, 50000) == 30000
+    assert effective_max_total_paise(60000, 50000) == 50000
+
+
 def test_eta_prep_only_without_coordinates():
     eta = estimate_eta(15, 13.0, 77.0, None, None)
     assert eta.travel_unavailable is True
@@ -114,3 +124,16 @@ def test_eta_rejects_bad_prep(prep):
 def test_eta_rejects_out_of_range_coordinates():
     with pytest.raises(ValueError):
         estimate_eta(10, 999.0, 77.0, 13.0, 77.0)
+
+
+def test_eta_basis_labels_travel_source():
+    # DEC-017: default trusted coordinates, explicit proxy label honoured,
+    # and missing coordinates always relabel as travel_unavailable.
+    assert estimate_eta(10, 13.0, 77.0, 13.0, 77.0).basis == "user_coordinates"
+    proxy = estimate_eta(
+        10, 13.0, 77.0, 13.1, 77.1, basis="city_centroid_proxy"
+    )
+    assert proxy.basis == "city_centroid_proxy"
+    assert proxy.travel_unavailable is False
+    missing = estimate_eta(10, 13.0, 77.0, None, None, basis="city_centroid_proxy")
+    assert missing.basis == "travel_unavailable"

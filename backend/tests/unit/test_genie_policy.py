@@ -23,6 +23,18 @@ def test_nones_are_dropped_for_optional_args():
     ) == {"cuisine": "Chinese"}
 
 
+def test_dec017_search_filters_validate_and_defaults_drop():
+    args = {
+        "city": "Bengaluru",
+        "veg_only": True,
+        "max_price_paise": 30000,
+        "max_eta_minutes": 30,
+    }
+    assert validate_tool_call("search_restaurants", args) == args
+    # Explicit default (veg_only False) is dropped like an unset optional.
+    assert validate_tool_call("search_restaurants", {"veg_only": False}) == {}
+
+
 @pytest.mark.parametrize(
     "name,args",
     [
@@ -37,6 +49,9 @@ def test_nones_are_dropped_for_optional_args():
         ("preview_order", {"max_total_paise": -5}),
         ("track_order", {"order_id": ""}),
         ("search_restaurants", {"price_band": 9}),
+        ("search_restaurants", {"max_price_paise": 0}),
+        ("search_restaurants", {"max_eta_minutes": -1}),
+        ("search_restaurants", {"veg_only": "yes"}),
         ("view_cart", {"user_id": "spoof"}),
     ],
 )

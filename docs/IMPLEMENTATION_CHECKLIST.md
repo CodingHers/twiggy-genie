@@ -62,6 +62,25 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [ ] Live verification: health, auth, REST, SSE, `/mcp` via independent client; persistence across restart
 - [ ] Public GitHub repo (separate `APPROVE PUSH`), README/demo final, commit SHA recorded in eval report
 
+## Post-7B correction units (revised plan, 2026-12-27)
+
+- [x] WU-1: DEC-017 hard budget cap (add/preview/place), city-centroid
+  ETA proxy, dish `diet_ok`/`allergen_conflict`/`price` flags, search
+  `veg_only`/`max_price_paise`/`max_eta_minutes` filters — Done + verified
+  (117 tests; commit pending its own approval)
+- [ ] WU-2A: explicit provider API keys in settings, remove dead scaffold
+  settings, SSE usage capture — Pending proposal
+- [ ] WU-2B: live Gemini/Groq smoke (owner keys in backend/.env) — Pending
+- [ ] WU-3: Argon2 password signup/login + browser session/CSRF/CORS
+  (Phase 3C; argon2-cffi install + migration 0004, separate approvals) — Pending
+- [ ] WU-4: REST cart/order reads + Genie cart-edit wrappers, real
+  multi-turn via client history + `view_cart` — Pending
+- [ ] WU-5: React frontend (replace Vite template; Vitest install approval;
+  same-origin static serving) — Pending
+- [ ] WU-6: 40-intent eval runner (3 layers, resumable) + red team — Pending
+- [ ] WU-7: deployment (Docker, hosted DB, deploy env incl.
+  `EVAL_TOKEN_ENABLED=true`, live verification) — Pending
+
 ## Standing rules
 - Commit after every phase, only on `APPROVE COMMIT: <exact message + files>` after status/diff review. Commit #1 = `571ca43` (Phases 0–5).
 - Revision checkpoint at every phase exit (template in `PROJECT_STATE.md`).

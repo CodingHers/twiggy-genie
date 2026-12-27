@@ -13,9 +13,9 @@ from pydantic import Field
 
 from twiggy_genie.auth.context import UserContext, build_context
 from twiggy_genie.db.models.dish import Dish
-from twiggy_genie.db.models.restaurant import Restaurant
 from twiggy_genie.db.session import get_session_factory
 from twiggy_genie.domain.exceptions import CommerceError
+from twiggy_genie.domain.rules import allergen_conflict, diet_allows
 from twiggy_genie.mcp.schemas import (
     CartOut,
     DishOut,
@@ -31,7 +31,11 @@ from twiggy_genie.services.checkout import place_order, preview_order
 from twiggy_genie.services.menus import get_menu
 from twiggy_genie.services.orders import cancel_order, track_order
 from twiggy_genie.services.profiles import get_profile
-from twiggy_genie.services.restaurants import search_restaurants
+from twiggy_genie.services.restaurants import (
+    RestaurantResult,
+    get_city_centroid,
+    search_restaurant_results,
+)
 
 
 def _subject_id() -> uuid.UUID:
@@ -48,6 +52,13 @@ async def _ctx(session, user_id: uuid.UUID) -> UserContext:
     profile = await get_profile(session, user_id)
     if profile is None:
         raise ToolError("profile not found for authenticated user")
+    # DEC-017: server-derived ETA point = dataset city centroid proxy.
+    centroid = await get_city_centroid(session, profile.city)
+    if centroid is not None:
+        user_lat, user_lng, eta_basis = centroid[0], centroid[1], "city_centroid_proxy"
+    else:
+        user_lat = user_lng = None
+        eta_basis = "travel_unavailable"
     return build_context(
         user_id=user_id,
         diet=profile.diet,
@@ -56,24 +67,34 @@ async def _ctx(session, user_id: uuid.UUID) -> UserContext:
         address_line=profile.address_line,
         default_budget_paise=profile.default_budget_paise,
         profile_version=profile.profile_version,
+        user_lat=user_lat,
+        user_lng=user_lng,
+        eta_basis=eta_basis,
     )
 
 
-def _restaurant_out(r: Restaurant) -> RestaurantOut:
+def _restaurant_out(result: RestaurantResult) -> RestaurantOut:
+    r = result.restaurant
     return RestaurantOut(
         id=r.id, name=r.name, city=r.city, cuisine=r.cuisine,
         description=r.description, lat=r.lat, lng=r.lng,
         rating=float(r.rating) if r.rating is not None else None,
         open_hours=r.open_hours, is_open=r.is_open, price_band=r.price_band,
+        eta_minutes=result.eta_minutes,
+        travel_minutes=result.travel_minutes,
+        eta_basis=result.eta_basis,
     )
 
 
-def _dish_out(d: Dish) -> DishOut:
+def _dish_out(d: Dish, ctx: UserContext) -> DishOut:
     return DishOut(
         id=d.id, restaurant_id=d.restaurant_id, name=d.name,
         veg_type=d.veg_type, jain_friendly=d.jain_friendly,
         spice_level=d.spice_level, allergens=list(d.allergens),
-        price_paise=d.price_paise, prep_minutes=d.prep_minutes,
+        price_paise=d.price_paise, price=d.price_paise / 100,
+        diet_ok=diet_allows(ctx.diet, d.veg_type, d.jain_friendly),
+        allergen_conflict=allergen_conflict(ctx.allergens, d.allergens),
+        prep_minutes=d.prep_minutes,
         rating=float(d.rating) if d.rating is not None else None,
     )
 
@@ -101,6 +122,7 @@ def _cart_out(view: CartView) -> CartOut:
         cart_version=view.cart_version,
         eta_minutes=view.eta_minutes,
         travel_unavailable=view.travel_unavailable,
+        eta_basis=view.eta_basis,
     )
 
 
@@ -127,14 +149,24 @@ def register_tools(mcp: MCPServer) -> None:
         cuisine: str | None = None,
         min_rating: float | None = None,
         price_band: Annotated[int | None, Field(default=None, ge=1, le=4)] = None,
+        veg_only: bool = False,
+        max_price_paise: Annotated[int | None, Field(default=None, gt=0)] = None,
+        max_eta_minutes: Annotated[int | None, Field(default=None, gt=0)] = None,
     ) -> list[RestaurantOut]:
-        """Search restaurants (all matching, open first, includes closed flagged is_open)."""
+        """Search restaurants (all matching, open first, includes closed flagged is_open).
+
+        veg_only/max_price_paise keep only restaurants with at least one dish
+        the caller may eat (diet-compatible, allergen-free, under the cap).
+        Each result carries eta_minutes/travel_minutes/eta_basis (DEC-017).
+        """
         async with get_session_factory()() as session:
             ctx = await _ctx(session, _subject_id())
             try:
-                rows = await search_restaurants(
+                rows = await search_restaurant_results(
                     session, ctx, city=city, cuisine=cuisine,
                     min_rating=min_rating, price_band=price_band,
+                    veg_only=veg_only, max_price_paise=max_price_paise,
+                    max_eta_minutes=max_eta_minutes,
                 )
             except CommerceError as exc:
                 raise ToolError(str(exc)) from exc
@@ -149,7 +181,7 @@ def register_tools(mcp: MCPServer) -> None:
                 dishes = await get_menu(session, ctx, restaurant_id)
             except CommerceError as exc:
                 raise ToolError(str(exc)) from exc
-            return [_dish_out(d) for d in dishes]
+            return [_dish_out(d, ctx) for d in dishes]
 
     @mcp.tool(name="add_to_cart")
     async def add_to_cart_tool(
@@ -200,6 +232,7 @@ def register_tools(mcp: MCPServer) -> None:
                 profile_version=preview.profile_version,
                 eta_minutes=preview.eta_minutes,
                 travel_unavailable=preview.travel_unavailable,
+                eta_basis=preview.eta_basis,
             )
 
     @mcp.tool(name="place_order")

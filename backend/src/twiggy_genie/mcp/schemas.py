@@ -17,6 +17,10 @@ class RestaurantOut(BaseModel):
     open_hours: str | None
     is_open: bool
     price_band: int | None
+    # DEC-017: estimated ETA from this restaurant (median prep + travel).
+    eta_minutes: int | None = None
+    travel_minutes: int | None = None
+    eta_basis: str = "travel_unavailable"
 
 
 class DishOut(BaseModel):
@@ -28,6 +32,12 @@ class DishOut(BaseModel):
     spice_level: int
     allergens: list[str]
     price_paise: int
+    # DEC-017 additive: dataset price in rupees (source prices are integer
+    # rupees stored as paise) plus profile-relative safety flags so the
+    # model never has to interpret allergen/diet tags itself.
+    price: float
+    diet_ok: bool
+    allergen_conflict: bool
     prep_minutes: int
     rating: float | None
 
@@ -53,6 +63,7 @@ class CartOut(BaseModel):
     cart_version: int
     eta_minutes: int | None
     travel_unavailable: bool
+    eta_basis: str = "travel_unavailable"
 
 
 class PreviewItemOut(BaseModel):
@@ -77,6 +88,7 @@ class PreviewOut(BaseModel):
     profile_version: int
     eta_minutes: int
     travel_unavailable: bool
+    eta_basis: str = "travel_unavailable"
 
 
 class OrderOut(BaseModel):

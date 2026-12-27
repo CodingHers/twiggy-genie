@@ -71,8 +71,8 @@ flowchart TD
 - Allergens: canonical tag match blocks (independent of diet); no name-keyword inference; empty list means undeclared, not guaranteed safe.
 - Availability: `is_open` only (`open_hours` is display). Search shows closed too, open first (DEC-012), each flagged; closed cannot be carted, previewed or placed.
 - Cart: one restaurant; additive; line cap 50.
-- Budget: `preview_order(max_total_paise)` hard-caps the total when supplied; profile default budget is stored only — **not yet warned or enforced**. Above ₹2,000 needs a second explicit ack bound to the preview.
-- Money: backend integer paise; fees/tax 0 pending contract. ETA: prep + travel only with trusted coordinates (assumed speed, DEC-010), else prep-only flagged travel-unavailable. Never invent an address.
+- Budget (DEC-017): hard cap = stricter of an explicit `preview_order(max_total_paise)` and the profile budget from `/api/eval/token`; enforced on cart increases, preview, and placement (decreases/removals always allowed so a cart can be trimmed). Above ₹2,000 needs a second explicit ack bound to the preview.
+- Money: backend integer paise; fees/tax 0 pending contract. ETA (DEC-017, supersedes DEC-003 in part): user point = trusted coordinates when present, else the dataset city-centroid median labelled `city_centroid_proxy`; prep + travel at assumed speed (DEC-010). Restaurant search ETA uses median dish prep; cart/preview ETA uses max prep of the actual lines. Unknown city → prep-only flagged `travel_unavailable`. Never invent a personal address.
 - Orders: `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`; simulator advances one step per tick (SKIP LOCKED, history each step). Cancel only PLACED/ACCEPTED, atomic, terminal afterwards.
 
 ## 7. Checkout sequence + state machines
@@ -120,8 +120,8 @@ Preview states are derived from expiry/consumed/invalidated fields (no status co
 Stateless Streamable HTTP at `/mcp`: `MCPServer` built fresh per lifespan by `McpGateway` (SDK manager is run-once); `AuthSettings` from env; transport-security allowlist from settings; domain errors normalised to `ToolError` (is_error results).
 | Tool | Contract |
 |---|---|
-| `search_restaurants` | structured filters; all matches, open first, `is_open` exposed |
-| `get_menu` | one restaurant's full menu with structured attributes |
+| `search_restaurants` | structured filters incl. DEC-017 `veg_only`/`max_price_paise` (≥1 dish the caller may eat, under cap) and `max_eta_minutes`; all matches, open first, `is_open` + `eta_minutes`/`travel_minutes`/`eta_basis` exposed |
+| `get_menu` | one restaurant's full menu with structured attributes, dataset `price` (rupees) beside `price_paise`, and per-dish `diet_ok`/`allergen_conflict` flags for the caller (DEC-017) |
 | `add_to_cart` | additive quantity 1–50; diet/allergen/availability enforced |
 | `view_cart` | caller's cart with authoritative totals |
 | `preview_order` | revalidate; optional max-total cap; breakdown + confirmation reference |
@@ -140,18 +140,18 @@ Pool today: 5 + 5 overflow, pre-ping (no recycle setting — a Target hardening 
 Limits: single-process SSE/rate-limit/worker fanout; scaling needs shared mechanisms (deferred).
 
 ## 11. Security invariants (each needs an automated test)
-1. No protected operation without auth. 2. Identity from token. 3. Model cannot override identity/profile/address. 4. No cross-user access or enumeration. 5. Descriptions cannot change availability/address/approval. 6. Diet/Jain/allergen deterministic. 7. Spice 0 valid. 8. Backend owns prices. 9. Explicit preview cap enforced. 10. Above ₹2,000 needs second ack. 11. One-restaurant cart. 12. Changes invalidate previews/approvals. 13. Preview binds user, versions, snapshots, expiry. 14. Preview is not consent. 15. Genie needs recorded approval (external: DEC-011). 16. Genie places only via MCP. 17. One confirmation → ≤1 order. 18. Atomic placement. 19. Durable history, idempotent transitions. 20. Exactly 8 tools. 21. No MCP bypass. 22. Provider swap changes no contracts. 23. No transaction across LLM/SSE. 24. Seeder rerunnable, IDs preserved. 25. No secrets/raw references in logs. 26. Report only tests actually run.
+1. No protected operation without auth. 2. Identity from token. 3. Model cannot override identity/profile/address. 4. No cross-user access or enumeration. 5. Descriptions cannot change availability/address/approval. 6. Diet/Jain/allergen deterministic. 7. Spice 0 valid. 8. Backend owns prices. 9. Explicit preview cap and profile budget enforced (DEC-017). 10. Above ₹2,000 needs second ack. 11. One-restaurant cart. 12. Changes invalidate previews/approvals. 13. Preview binds user, versions, snapshots, expiry. 14. Preview is not consent. 15. Genie needs recorded approval (external: DEC-011). 16. Genie places only via MCP. 17. One confirmation → ≤1 order. 18. Atomic placement. 19. Durable history, idempotent transitions. 20. Exactly 8 tools. 21. No MCP bypass. 22. Provider swap changes no contracts. 23. No transaction across LLM/SSE. 24. Seeder rerunnable, IDs preserved. 25. No secrets/raw references in logs. 26. Report only tests actually run.
 Implemented today: 1–20, 24–26 at service/REST/MCP level (see tests); 21–23 by construction + integration tests (live-provider facet of 22 unverified until 7C). Target hardening (Phase 8/9, **not built**): chat rate limits, REST body caps, CORS/security headers, browser CSRF, pool recycle.
 Injection rows: availability `R007,R077`; address `R023,R058,R118`; approval `R041,R096,R111`. Prompt wording is not a boundary; test paraphrases.
 
 ## 12. Open assumptions (rationale/history: `docs/DECISIONS.md`)
 Resolve from contract, code or tests before relying on them; stop rather than guess where security, integrity or evaluator compatibility is affected.
 - A1 External high-value ack: our `place_order` flag works, but can an external agent self-satisfy it? Preview→place needs no human there — accept explicitly or tighten before deployment.
-- A2 Chat-stated maximum: enforced only if passed to preview; orchestrator does not yet extract it from free text.
-- A3 Orders without an address: allowed today (nullable); ETA travel unavailable. Evaluator expectation unknown.
+- A2 Chat-stated maximum: profile/eval budget is hard-enforced (DEC-017), but a maximum stated only in free chat text binds only if the model passes it to `preview_order`; orchestrator does not yet extract it deterministically.
+- A3 Orders without an address: allowed today (nullable); ETA uses the labelled city-centroid proxy (DEC-017). Evaluator expectation unknown.
 - A4 Unknown MCP arguments from raw external clients: rejected by schema/policy in tests; fuzzing belongs to Phase 9.
 - A5 Token expiry/defaults and eval-gate state in deployment.
 - A6 `get_menu` in Genie: full menu by default; compatible-only filtering exists in service, unused by MCP by default.
-- A7 Fees 0, TTL 5 min, quantity cap 50, default-budget softness, cancellation cutoff, simulator delays, exact live model IDs, deployment host — all working assumptions until contract/deployment evidence.
+- A7 Fees 0, TTL 5 min, quantity cap 50, cancellation cutoff, simulator delays, restaurant-ETA median-prep convention, exact live model IDs, deployment host — all working assumptions until contract/deployment evidence. (Default-budget softness removed by DEC-017: profile budget is now a hard cap.)
 
 *Rev 9 — reconciled 2026-12-27. Previous full edition preserved in git history and `docs/archive/`.*

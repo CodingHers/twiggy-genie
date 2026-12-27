@@ -298,3 +298,113 @@ def test_cancel_policy():
             await session.rollback()
 
     asyncio.run(_run())
+
+
+def test_profile_budget_hard_cap_add_preview_place():
+    """DEC-017: profile budget hard-caps add (increases), preview, placement."""
+    async def _run():
+        from dataclasses import replace
+
+        async with get_session_factory()() as session:
+            # Add-time cap: Rs 500 budget, D0001 is Rs 343.
+            ctx = await _make_ctx(session, diet="veg", budget=500)
+            await add_to_cart(session, ctx, D0001, 1)
+            await session.commit()
+            with pytest.raises(RuleViolationError):
+                await add_to_cart(session, ctx, D0001, 1)  # 68600 > 50000
+            await session.rollback()
+            with pytest.raises(RuleViolationError):
+                await set_item_quantity(session, ctx, D0001, 2)  # increase over cap
+            await session.rollback()
+            # Decreases stay allowed even if the cart is still over a
+            # (hypothetically lowered) budget, so users can trim back.
+            rich = await _make_ctx(session, diet="veg", budget=700)
+            await add_to_cart(session, rich, D0001, 2)  # 68600 <= 70000
+            await session.commit()
+            lowered = replace(rich, default_budget_paise=30000)
+            view = await set_item_quantity(session, lowered, D0001, 1)
+            await session.commit()
+            assert view.totals.total_paise == 34300
+
+            # Preview-time cap binds even without an explicit maximum.
+            ctx3 = await _make_ctx(session, diet="veg", budget=700)
+            await add_to_cart(session, ctx3, D0001, 2)
+            await session.commit()
+            tight = replace(ctx3, default_budget_paise=50000)
+            with pytest.raises(RuleViolationError):
+                await preview_order(session, tight)
+            await session.rollback()
+
+            # Placement-time recheck: budget tightened after preview+approval.
+            ctx4 = await _make_ctx(session, diet="veg")
+            await add_to_cart(session, ctx4, D0001, 2)
+            await session.commit()
+            preview = await preview_order(session, ctx4)
+            await session.commit()
+            await record_approval(session, ctx4, preview.confirmation_id)
+            await session.commit()
+            tight4 = replace(ctx4, default_budget_paise=50000)
+            with pytest.raises(RuleViolationError):
+                await place_order(session, tight4, preview.confirmation_id)
+            await session.rollback()
+
+    asyncio.run(_run())
+
+
+def test_search_dec017_filters_and_centroid_eta():
+    async def _run():
+        async with get_session_factory()() as session:
+            ctx = await _make_ctx(session, diet="veg", allergens=("peanut",))
+            from twiggy_genie.services.restaurants import (
+                get_city_centroid,
+                search_restaurant_results,
+            )
+
+            # Centroid is derived from dataset coordinates, case-insensitive.
+            assert await get_city_centroid(session, "bengaluru") is not None
+            assert await get_city_centroid(session, "Nowhere") is None
+
+            results = await search_restaurant_results(
+                session, ctx, city="Bengaluru", limit=50
+            )
+            assert len(results) == 20
+            assert all(r.eta_basis == "city_centroid_proxy" for r in results)
+            assert all(r.eta_minutes is not None and r.eta_minutes > 0 for r in results)
+            assert all(
+                r.travel_minutes is not None and r.travel_minutes >= 0
+                for r in results
+            )
+
+            # veg_only: every listed restaurant has a dish this user may eat.
+            veg_results = await search_restaurant_results(
+                session, ctx, city="Bengaluru", veg_only=True, limit=50
+            )
+            assert veg_results
+            for r in veg_results:
+                compatible = await get_menu(
+                    session, ctx, r.restaurant.id, compatible_only=True
+                )
+                assert compatible
+
+            # max_price_paise below the cheapest dish (Rs 92) matches nothing;
+            # max_eta bounds work at both extremes.
+            assert await search_restaurant_results(
+                session, ctx, city="Bengaluru", max_price_paise=100, limit=50
+            ) == []
+            assert await search_restaurant_results(
+                session, ctx, city="Bengaluru", max_eta_minutes=1, limit=50
+            ) == []
+            assert len(await search_restaurant_results(
+                session, ctx, city="Bengaluru", max_eta_minutes=1000, limit=50
+            )) == 20
+
+            # Unknown profile city: honest prep-only ETA, no invented travel.
+            from dataclasses import replace
+
+            nowhere_ctx = replace(ctx, city="Nowhere")
+            unknown = await search_restaurant_results(session, nowhere_ctx, limit=1)
+            assert unknown[0].eta_basis == "travel_unavailable"
+            assert unknown[0].travel_minutes is None
+            assert unknown[0].eta_minutes is not None
+
+    asyncio.run(_run())

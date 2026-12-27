@@ -23,6 +23,7 @@ from twiggy_genie.domain.rules import (
     allergen_conflict,
     compute_totals,
     diet_allows,
+    effective_max_total_paise,
     estimate_eta,
     is_orderable,
 )
@@ -50,6 +51,18 @@ class CartView:
     cart_version: int
     eta_minutes: int | None
     travel_unavailable: bool
+    eta_basis: str = "travel_unavailable"
+
+
+def _budget_cap(ctx: UserContext) -> int | None:
+    """DEC-017: profile budget is a hard cap (stricter explicit caps are
+    applied at preview; see checkout.preview_order)."""
+    return effective_max_total_paise(None, ctx.default_budget_paise)
+
+
+async def _current_subtotal(session: AsyncSession, cart: Cart) -> int:
+    pairs = await load_cart_lines(session, cart)
+    return sum(dish.price_paise * item.quantity for item, dish in pairs)
 
 
 def validate_dish_for_cart(ctx: UserContext, dish: Dish, restaurant: Restaurant) -> None:
@@ -122,6 +135,7 @@ async def view_cart(session: AsyncSession, ctx: UserContext) -> CartView:
     totals = compute_totals([(l.unit_price_paise, l.quantity) for l in lines])
     eta_minutes = None
     travel_unavailable = True
+    eta_basis = "travel_unavailable"
     if lines and cart.restaurant_id is not None:
         restaurant = await session.get(Restaurant, cart.restaurant_id)
         if restaurant is not None:
@@ -129,11 +143,13 @@ async def view_cart(session: AsyncSession, ctx: UserContext) -> CartView:
                 max(l.prep_minutes for l in lines),
                 restaurant.lat,
                 restaurant.lng,
-                None,  # profiles carry no trusted coordinates (DEC-003)
-                None,
+                ctx.user_lat,
+                ctx.user_lng,
+                basis=ctx.eta_basis,
             )
             eta_minutes = eta.eta_minutes
             travel_unavailable = eta.travel_unavailable
+            eta_basis = eta.basis
     return CartView(
         cart_id=str(cart.id),
         restaurant_id=cart.restaurant_id,
@@ -142,6 +158,7 @@ async def view_cart(session: AsyncSession, ctx: UserContext) -> CartView:
         cart_version=cart.version,
         eta_minutes=eta_minutes,
         travel_unavailable=travel_unavailable,
+        eta_basis=eta_basis,
     )
 
 
@@ -170,6 +187,13 @@ async def add_to_cart(
             f"cart already contains dishes from {cart.restaurant_id}; "
             f"clear it before ordering from {dish.restaurant_id}"
         )
+    cap = _budget_cap(ctx)
+    if cap is not None:
+        prospective = await _current_subtotal(session, cart) + quantity * dish.price_paise
+        if prospective > cap:
+            raise RuleViolationError(
+                f"cart total would exceed maximum {cap} paise"
+            )
     item = await session.get(CartItem, (cart.id, dish_id))
     new_quantity = quantity + (item.quantity if item else 0)
     if new_quantity > MAX_LINE_QUANTITY:
@@ -210,6 +234,18 @@ async def set_item_quantity(
         dish = await session.get(Dish, dish_id)
         restaurant = await session.get(Restaurant, dish.restaurant_id)
         validate_dish_for_cart(ctx, dish, restaurant)
+        cap = _budget_cap(ctx)
+        if cap is not None and quantity > item.quantity:
+            # Increases are hard-capped (DEC-017); decreases/removals stay
+            # allowed so a user can always trim an over-budget cart.
+            prospective = (
+                await _current_subtotal(session, cart)
+                + (quantity - item.quantity) * dish.price_paise
+            )
+            if prospective > cap:
+                raise RuleViolationError(
+                    f"cart total would exceed maximum {cap} paise"
+                )
         item.quantity = quantity
     cart.version += 1
     await invalidate_pending_confirmations(session, cart.id)

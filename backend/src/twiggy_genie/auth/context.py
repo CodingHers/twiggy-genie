@@ -18,6 +18,12 @@ class UserContext:
     address_line: str | None
     default_budget_paise: int | None
     profile_version: int
+    # DEC-017 ETA inputs, server-derived only (never client/model supplied):
+    # trusted coordinates when present, else the dataset city-centroid proxy
+    # populated by the REST/MCP context builders; eta_basis says which.
+    user_lat: float | None = None
+    user_lng: float | None = None
+    eta_basis: str = "travel_unavailable"
 
 
 def build_context(
@@ -29,6 +35,9 @@ def build_context(
     address_line: str | None,
     default_budget_paise: int | None,
     profile_version: int,
+    user_lat: float | None = None,
+    user_lng: float | None = None,
+    eta_basis: str = "travel_unavailable",
 ) -> UserContext:
     return UserContext(
         user_id=user_id,
@@ -38,4 +47,7 @@ def build_context(
         address_line=address_line,
         default_budget_paise=default_budget_paise,
         profile_version=profile_version,
+        user_lat=user_lat,
+        user_lng=user_lng,
+        eta_basis=eta_basis,
     )

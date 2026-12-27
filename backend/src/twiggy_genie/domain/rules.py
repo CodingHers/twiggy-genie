@@ -81,12 +81,25 @@ def within_budget(total_paise: int, max_total_paise: int | None) -> bool:
     return max_total_paise is None or total_paise <= max_total_paise
 
 
+def effective_max_total_paise(
+    explicit_max_paise: int | None, profile_budget_paise: int | None
+) -> int | None:
+    """DEC-017 hard cap: the stricter of an explicit per-order maximum and
+    the profile budget. ``None`` only when neither is set (no cap)."""
+    caps = [c for c in (explicit_max_paise, profile_budget_paise) if c is not None]
+    return min(caps) if caps else None
+
+
 @dataclass(frozen=True)
 class EtaEstimate:
     prep_minutes: int
     travel_minutes: int | None
     eta_minutes: int
     travel_unavailable: bool
+    # DEC-017: where the travel leg came from -- "user_coordinates" (trusted
+    # personal coordinates), "city_centroid_proxy" (dataset city median), or
+    # "travel_unavailable" (prep-only). Default keeps old constructions valid.
+    basis: str = "user_coordinates"
 
 
 def _validate_coordinates(lat, lng, label: str) -> None:
@@ -114,11 +127,14 @@ def estimate_eta(
     restaurant_lng: float | None,
     user_lat: float | None,
     user_lng: float | None,
+    *,
+    basis: str = "user_coordinates",
 ) -> EtaEstimate:
-    """DEC-003: travel only from trusted coordinates, otherwise prep-only.
+    """DEC-003/DEC-017: travel only when coordinates exist, otherwise prep-only.
 
     The prep-only figure is still an estimate; callers must surface
     ``travel_unavailable`` instead of presenting a precise-looking ETA.
+    ``basis`` labels the travel source for the caller (see EtaEstimate).
     """
     if isinstance(prep_minutes, bool) or not isinstance(prep_minutes, int) or prep_minutes <= 0:
         raise ValueError("prep_minutes must be a positive int")
@@ -129,6 +145,7 @@ def estimate_eta(
             travel_minutes=None,
             eta_minutes=prep_minutes,
             travel_unavailable=True,
+            basis="travel_unavailable",
         )
     _validate_coordinates(restaurant_lat, restaurant_lng, "restaurant")
     _validate_coordinates(user_lat, user_lng, "user")
@@ -139,4 +156,5 @@ def estimate_eta(
         travel_minutes=travel_minutes,
         eta_minutes=prep_minutes + travel_minutes,
         travel_unavailable=False,
+        basis=basis,
     )
