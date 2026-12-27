@@ -228,7 +228,12 @@ owner decision — repo still has 0 commits.
   only, nothing duplicated), now fixed with an orchestrator-owned
   hook counter + usage signal and regression tests (128-suite). The
   model presented choices rather than previewing; live preview
-  completion remains for the Phase 9 eval to measure.
+  completion remains for the Phase 9 eval to measure. WU-2E A/B
+  (DEC-023): Flash baseline failed (503 → Groq 413 TPM wall, 77s);
+  Helium@minimal passed only via fallback (39.7s); **Flash-Lite@medium
+  passed 5/5 on the primary alone in 10.8s incl. add+preview** →
+  adopted as primary via env (`LLM_MODEL`/`LLM_THINKING`), Groq
+  fallback unchanged. Owner sets the two env lines in `backend/.env`.
 - MCP Inspector independent verification of `/mcp` is still pending
   (own-client HTTP tests are the primary evidence, DEC-014).
 - Neon (deployment DB) is not provisioned; pooled-vs-direct endpoint and
@@ -310,14 +315,13 @@ WU-2B live smoke done 2026-12-27 (9/10 checks; Scenario A failed on
 timeouts/429s — see EVALUATION_REPORT.md). WU-2A committed as `84ab9d8`;
 WU-2B script + docs awaiting their own commit approval.
 
-WU-2D applied (DEC-022), verified at 131 tests, awaiting commit
-approval. Next proposed work unit: **live A/B on Scenario A** (env-only
-switches, separate approval): current `gemini-3.8-flash` baseline vs
-`gemini-helium` with `LLM_THINKING=minimal` (and optionally
-`gemini-3.5-flash-lite` with `LLM_THINKING=medium`) — adopt a candidate
-as primary only if it completes without fallback, with correct tool
-calls, faster than baseline; Groq stays fallback regardless. Password
-signup/login (Argon2) remains WU-3 / Phase 3C (DEC-008, DEC-019).
+WU-2D committed (`6fd8519`, unpushed at time of writing — push is a
+separate approval). WU-2E A/B done (DEC-023): Flash-Lite@medium adopted
+as primary by env; owner sets `LLM_MODEL=gemini-3.5-flash-lite` and
+`LLM_THINKING=medium` in `backend/.env` (values only there, never in
+chat). Next proposed work unit: **WU-3 / Phase 3C** — Argon2 password
+signup/login + browser session/CSRF/CORS (install + migration 0004
+under separate approvals, DEC-019). Frontend (WU-5) depends on it.
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

@@ -80,6 +80,20 @@ covered by regression tests. (2) The model presented dish choices
 instead of calling `add_to_cart`/`preview_order`, so live preview
 completion remains unobserved until the Phase 9 eval.
 
+**Model A/B (WU-2E, same day, Scenario A ×3, WU-2D fast failover active):**
+
+| Run | Primary config | Result | Latency | Notes |
+|---|---|---|---|---|
+| 1 | `gemini-3.8-flash` (default thinking) | FAIL (2/3) | 77.0s | Gemini 503 after read tools → Groq fallback → 413 hard reject (9,541-token request > 8,000 TPM). Error event; no order. |
+| 2 | `gemini-helium` @ minimal | PASS via fallback (3/3) | 39.7s | Helium step 3 produced no output in 12s (`ModelRequestTimeout`) → Groq fallback completed after 429 retries (19s+5s). Fails adopt rule (not primary-alone). |
+| 3 | `gemini-3.5-flash-lite` @ medium | **PASS 5/5** | **10.8s** | Completed on primary alone (log: 5 requests, zero Groq calls): search → menu → add → preview → `approval_required`; ₹272 preview within ₹500 budget, peanut-free. Usage 26,892 in / 1,238 out. Minor: reply mixed Hinglish into an English prompt. |
+
+Pre-agreed rule applied: adopt only a candidate completing *without*
+fallback, with correct tools, faster than baseline → **Flash-Lite @
+medium adopted as primary** (DEC-023), Groq fallback unchanged.
+Single-run evidence; free-tier variance is high (503s in runs 1–2) and
+the Phase 9 eval must re-confirm across all 40 intents.
+
 ## Results
 
 | Layer | Attempted | Passed | Blocked | Notes |
