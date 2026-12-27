@@ -5,7 +5,7 @@ An AI-powered food-ordering application that converts natural-language requests 
 
 **Core principle: The AI proposes. The backend decides.**
 
-- **Live App:** https://twiggy-genie-lucu.onrender.com
+- **Live App:** https://twiggy-genie-lucu.onrender.com/
 - **Repository:** https://github.com/CodingHers/twiggy-genie
 - **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
