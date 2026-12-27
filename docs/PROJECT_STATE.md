@@ -242,7 +242,11 @@ searxng/context7 allows, edit-secret denies, and websearch deny —
 restoration is a separate proposed patch, not silently reverted.
 
 Phase 7B done (DEC-015, Rev 8): Genie PydanticAI orchestration with
-fake-model tests (108 total). Next: Commit #3 proposal at Phase 7 exit
+fake-model tests (108 total). Docs consolidation applied 2026-12-27
+(DEC-016): `ARCHITECTURE.md` consolidated to a short Rev 9 guide
+(157 lines, no status section; owner renamed it back to the exact
+assignment file name); full previous text archived at
+`docs/archive/ARCHITECTURE_REV8_FULL.md`. Next: Commit #3 proposal at Phase 7 exit
 (Phase 7B files incl. dependency lock, excluding `references/`/
 `Untitled`); then Phase 7C live smoke proposal — owner sets
 `GEMINI_API_KEY`/`GROQ_API_KEY` + model env in gitignored `backend/.env`

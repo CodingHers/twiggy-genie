@@ -37,7 +37,7 @@ budget, availability, price, preview/consent, and replay rules against
 PostgreSQL. Genie (Phase 7) will be a genuine MCP client over HTTP: its
 model proposes tool calls, the backend validates them, and placement
 requires explicit human approval in the UI (DEC-011).
-Full design: `ARCHITECTURE.md` (Rev 6). Decisions: `docs/DECISIONS.md`.
+Full design: `ARCHITECTURE.md` (Rev 9). Decisions: `docs/DECISIONS.md`.
 
 ## Run it locally (development)
 

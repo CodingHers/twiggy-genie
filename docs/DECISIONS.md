@@ -92,6 +92,14 @@ Dated decision records. Evidence labels: Verified / Approved / Working assumptio
 - **Keys:** `GEMINI_API_KEY` / `GROQ_API_KEY` (names only here) live exclusively in gitignored `backend/.env`; no live calls in Phase 7B. Live smoke (7C) needs owner to set them locally.
 - **Consequences:** Fake-model deterministic tests prove the loop/policy/consent gate without a key. Live provider behaviour (real Gemini/Groq tool calling, streaming shapes) remains unverified until 7C.
 
+## DEC-016 — Architecture guide renamed and consolidated (Rev 9)
+
+- **Status:** Approved by owner, 2026-12-27 (patch approved; commit pending its own approval).
+- **Context:** The old `ARCHITECTURE.md` had grown to 2,261 lines by layering revisions on top of each other. Readers had to work out which parts were current and which parts had been replaced. The owner chose a short, clear replacement based on their own `ARCHITECTURE_1C.md` structure with factual corrections (real route/event names, target items labelled, no status section — status lives in `PROJECT_STATE.md` and the README table). The owner then renamed the replacement back to `ARCHITECTURE.md`.
+- **Decision:** `ARCHITECTURE.md` (157 lines, Rev 9) is the canonical architecture guide (same name/location as DEC-001; all design decisions themselves stand). The complete previous file is preserved word-for-word at `docs/archive/ARCHITECTURE_REV8_FULL.md` and in git commits #1–#3. Historical records are left as they were written at the time.
+- **Trade-off recorded:** keeping the exact file name the assignment asks for was chosen over a new name, once the risk was explained in plain words.
+- **Consequences:** update links when they change; keep this guide describing the system (not project status), and fold future design changes in as small edits plus a DEC entry here.
+
 ## DEC-014 — MCP SDK 2.4.1 integration: gateway, auth verifier, tool contracts
 
 - **Status:** Approved scope 2026-12-27 (Phase 6 proposal); verified against installed `mcp` 2.4.1 + official v2.4.1 docs (DocsExplorer/Context7, cross-checked locally).
