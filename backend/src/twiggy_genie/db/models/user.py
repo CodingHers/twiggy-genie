@@ -30,6 +30,12 @@ class User(Base):
         nullable=False,
     )
 
+    # DEC-019 (WU-3): human accounts only; eval users stay NULL.
+    # Stored normalised (strip + lower) by the signup service.
+    email: Mapped[str | None] = mapped_column(
+        String(320), nullable=True, unique=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

@@ -41,6 +41,47 @@ class ProfileResponse(BaseModel):
     address_line: str | None
     default_budget_paise: int | None
     profile_version: int
+    # DEC-019 additive: present on browser-auth responses (signup/login/me).
+    email: str | None = None
+    csrf_token: str | None = None
+
+
+def _normalize_email(value: str) -> str:
+    email = value.strip().lower()
+    local, sep, domain = email.partition("@")
+    if not sep or not local or "." not in domain or " " in email:
+        raise ValueError("invalid email address")
+    return email
+
+
+class SignupRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=12, max_length=128)
+    diet: Diet
+    allergens: list[str] = Field(default_factory=list)
+    city: str = Field(min_length=1)
+    address_line: str | None = Field(default=None, max_length=300)
+    budget: int | None = Field(default=None, gt=0)
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: str) -> str:
+        return _normalize_email(value)
+
+    @field_validator("allergens")
+    @classmethod
+    def _validate_signup_allergens(cls, values: list[str]) -> list[str]:
+        return _check_allergens(values)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def _validate_login_email(cls, value: str) -> str:
+        return _normalize_email(value)
 
 
 class ProfileUpdateRequest(BaseModel):

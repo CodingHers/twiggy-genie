@@ -1,0 +1,209 @@
+"""Browser password auth integration tests (DEC-019, WU-3).
+
+Requires migration 0004 applied. Run via the standard suite command;
+skips cleanly when DATABASE_URL is not configured.
+"""
+
+import asyncio
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+
+from twiggy_genie.core.config import get_settings
+from twiggy_genie.db.models.browser_auth import BrowserSession, UserCredential
+from twiggy_genie.db.models.user import User
+from twiggy_genie.db.session import get_engine, get_session_factory, reset_engine
+from twiggy_genie.main import app
+
+PASSWORD = "correct-horse-12"
+
+
+def _load_database_url() -> str | None:
+    if os.environ.get("DATABASE_URL"):
+        return os.environ["DATABASE_URL"]
+    env_file = Path(__file__).resolve().parents[2] / ".env"
+    if env_file.is_file():
+        for line in env_file.read_text().splitlines():
+            if line.startswith("DATABASE_URL="):
+                return line.split("=", 1)[1].strip()
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _enabled_database(monkeypatch):
+    url = _load_database_url()
+    if url is None:
+        pytest.skip("DATABASE_URL not configured (env var or backend/.env)")
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("EVAL_TOKEN_ENABLED", "true")
+    get_settings.cache_clear()
+    reset_engine()
+    yield
+    get_settings.cache_clear()
+    try:
+        asyncio.run(get_engine().dispose())
+    except Exception:
+        pass
+    reset_engine()
+
+
+def _email() -> str:
+    return f"user-{uuid.uuid4().hex[:12]}@example.com"
+
+
+def _signup_payload(email: str, **overrides) -> dict:
+    payload = {
+        "email": email,
+        "password": PASSWORD,
+        "diet": "veg",
+        "allergens": ["peanut"],
+        "city": "Bengaluru",
+        "budget": 500,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_signup_login_me_csrf_logout_flow():
+    email = _email()
+    with TestClient(app) as client:
+        # Signup creates the account and a browser session.
+        response = client.post(
+            "/api/auth/signup", json=_signup_payload(email.upper())
+        )
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["email"] == email
+        assert body["csrf_token"]
+        assert "twiggy_session=" in response.headers["set-cookie"]
+        assert "HttpOnly" in response.headers["set-cookie"]
+        csrf = body["csrf_token"]
+
+        # Password stored as an Argon2id hash only.
+        async def _check_hash():
+            async with get_session_factory()() as session:
+                user = (
+                    await session.execute(select(User).where(User.email == email))
+                ).scalar_one()
+                cred = await session.get(UserCredential, user.id)
+                return user.id, cred.password_hash
+
+        _user_id, stored_hash = asyncio.run(_check_hash())
+        assert stored_hash.startswith("$argon2id$")
+        assert PASSWORD not in stored_hash
+
+        # Duplicate signup and weak password are rejected.
+        dup = client.post("/api/auth/signup", json=_signup_payload(email))
+        assert dup.status_code == 409
+        weak = client.post(
+            "/api/auth/signup",
+            json=_signup_payload(_email(), password="short"),
+        )
+        assert weak.status_code == 422
+
+        # Cookie-authenticated /me works.
+        me = client.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json()["email"] == email
+
+        # State-changing cookie request without CSRF is refused...
+        blocked = client.patch("/api/profile", json={"diet": "nonveg"})
+        assert blocked.status_code == 403
+        # ...and succeeds with the token issued at signup.
+        allowed = client.patch(
+            "/api/profile",
+            json={"diet": "nonveg"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["diet"] == "nonveg"
+
+    # Fresh client: wrong password and unknown email fail identically.
+    with TestClient(app) as client:
+        wrong = client.post(
+            "/api/auth/login", json={"email": email, "password": "wrong-password-1"}
+        )
+        assert wrong.status_code == 401
+        assert wrong.json()["detail"] == "invalid email or password"
+        unknown = client.post(
+            "/api/auth/login",
+            json={"email": _email(), "password": "wrong-password-1"},
+        )
+        assert unknown.status_code == 401
+        assert unknown.json()["detail"] == "invalid email or password"
+
+        # Correct login establishes a new session; logout revokes it.
+        logged_in = client.post(
+            "/api/auth/login", json={"email": email, "password": PASSWORD}
+        )
+        assert logged_in.status_code == 200, logged_in.text
+        csrf2 = logged_in.json()["csrf_token"]
+        assert client.get("/api/auth/me").status_code == 200
+        out = client.post(
+            "/api/auth/logout",
+            headers={"X-CSRF-Token": csrf2},
+        )
+        assert out.status_code == 200
+        assert client.get("/api/auth/me").status_code == 401
+
+
+def test_bearer_profile_patch_needs_no_csrf():
+    with TestClient(app) as client:
+        token_response = client.post(
+            "/api/eval/token",
+            json={"diet": "veg", "allergens": [], "city": "Pune", "budget": 300},
+        )
+        assert token_response.status_code == 200, token_response.text
+        headers = {"Authorization": f"Bearer {token_response.json()['token']}"}
+        patched = client.patch(
+            "/api/profile", json={"diet": "jain"}, headers=headers
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["diet"] == "jain"
+
+
+def test_expired_session_is_rejected():
+    email = _email()
+    with TestClient(app) as client:
+        signup = client.post("/api/auth/signup", json=_signup_payload(email))
+        assert signup.status_code == 201, signup.text
+        assert client.get("/api/auth/me").status_code == 200
+
+        async def _expire():
+            async with get_session_factory()() as session:
+                user = (
+                    await session.execute(select(User).where(User.email == email))
+                ).scalar_one()
+                await session.execute(
+                    update(BrowserSession)
+                    .where(BrowserSession.user_id == user.id)
+                    .values(
+                        expires_at=datetime.now(timezone.utc) - timedelta(hours=1)
+                    )
+                )
+                await session.commit()
+
+        asyncio.run(_expire())
+        assert client.get("/api/auth/me").status_code == 401
+
+
+def test_cors_preflight_allows_dev_origin():
+    with TestClient(app) as client:
+        response = client.options(
+            "/api/auth/login",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert response.status_code == 200
+        assert (
+            response.headers.get("access-control-allow-origin")
+            == "http://localhost:5173"
+        )

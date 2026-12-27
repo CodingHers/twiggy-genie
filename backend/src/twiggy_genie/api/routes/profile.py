@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException
 
 from twiggy_genie.api.schemas.auth import ProfileResponse, ProfileUpdateRequest
 from twiggy_genie.auth.context import UserContext
-from twiggy_genie.auth.dependencies import get_user_context
+from twiggy_genie.auth.dependencies import get_user_context, require_csrf
 from twiggy_genie.db.session import get_session_factory
 from twiggy_genie.services.profiles import update_profile
 
@@ -29,6 +29,7 @@ async def get_profile_route(
 async def update_profile_route(
     payload: ProfileUpdateRequest,
     ctx: UserContext = Depends(get_user_context),
+    _csrf: UserContext = Depends(require_csrf),
 ) -> ProfileResponse:
     async with get_session_factory()() as session:
         try:

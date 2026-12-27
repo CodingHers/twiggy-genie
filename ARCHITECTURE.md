@@ -59,9 +59,9 @@ flowchart TD
 - Snapshots are JSONB; allergens are PostgreSQL ARRAY. Seeder: explicit, idempotent, preserves IDs and injection text, validates and reports counts, never fabricates or drops silently.
 
 ## 5. Auth / identity
-- Opaque high-entropy bearer tokens, stored as SHA-256, expiry and revocation checked every request. No JWT. Passwords deferred (DEC-008; Argon2id only if Phase 3C approves). Static `MCP_BEARER_TOKEN` setting is unused scaffold — remove in cleanup.
+- Opaque high-entropy bearer tokens, stored as SHA-256, expiry and revocation checked every request. No JWT. Passwords: Argon2id at OWASP-minimum parameters (DEC-019); the unused static scaffold token setting was removed in WU-2A.
 - `POST /api/eval/token`: problem-statement profile (incl. `eggetarian`, DEC-002), `{"token": ...}` out, usable on `/mcp`; transactional, rate-limited, no caller-chosen user ID, disabled unless enabled in settings.
-- Browser HttpOnly session cookie + CSRF: **Target (Phase 3C/8, undecided)** — not built; bearer API auth only today.
+- Browser sessions (DEC-019, built): hashed session/CSRF storage, HttpOnly `SameSite=Lax` cookie (`Secure` outside development), CSRF header required on cookie-authenticated writes (bearer exempt), CORS explicit-origin allowlist. Cookie and bearer both accepted for UI REST (`auth_via` recorded per request); `/mcp` stays bearer-only.
 - `/mcp`: `DbTokenVerifier` → `AccessToken(subject=user_id)` → immutable per-request `UserContext` (profile reloaded each time). FastAPI dependencies do not protect the mounted app.
 - Cross-user access returns uniform not-found. Profile update bumps version and invalidates previews/approvals at revalidation. A `cart_conflicts[]` UI response is Target, not built; nothing is deleted silently.
 

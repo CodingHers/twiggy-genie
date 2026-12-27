@@ -234,6 +234,14 @@ owner decision — repo still has 0 commits.
   passed 5/5 on the primary alone in 10.8s incl. add+preview** →
   adopted as primary via env (`LLM_MODEL`/`LLM_THINKING`), Groq
   fallback unchanged. Owner sets the two env lines in `backend/.env`.
+- WU-3 / Phase 3C (DEC-019): Argon2id password signup/login (OWASP
+  minimum parameters, dummy-hash timing equalisation, generic 401s),
+  hashed browser sessions with HttpOnly cookie + CSRF on cookie writes,
+  dual bearer/cookie auth for UI REST (MCP bearer-only unchanged), CORS
+  allowlist, login/signup rate limits. Migration `0004` applied to
+  `twiggy_genie_dev` with downgrade→0003→upgrade proof; suite
+  **139 passed** (104 unit + 35 integration incl. 4 browser-auth tests)
+  after each direction.
 - MCP Inspector independent verification of `/mcp` is still pending
   (own-client HTTP tests are the primary evidence, DEC-014).
 - Neon (deployment DB) is not provisioned; pooled-vs-direct endpoint and
@@ -241,24 +249,22 @@ owner decision — repo still has 0 commits.
 
 ## Not implemented
 
-- Password signup/login (deferred, DEC-008 Phase 3C decision). Token auth
-  is migration-backed (`0002` applied locally) and DB-verified (3B);
-  browser session cookies/CSRF for the React UI remain Phase 8 design.
-- Live Genie provider smoke (7C) and React UI (Phase 8). Genie backend,
-  MCP server/tools, and REST auth/profile/catalogue-adjacent routes
-  exist and are verified (Phases 6–7B); commerce REST reads beyond
-  chat/approve/place remain Phase 8 design.
+- React UI (Phase 8). Password signup/login, browser sessions, CSRF, and
+  CORS APIs exist for it to consume (DEC-019); commerce REST reads beyond
+  chat/approve/place remain WU-4/Phase 8 design.
 - React product UI (still the Vite counter template), evaluation harness
   (0/40 intents run), deployment.
 
 ## Tests
 
-- Unit: 100 passed (incl. DEC-018/021/022 key, hook, thinking tests).
-  Integration: 31 passed (incl. WU-1 tests, SSE usage, DEC-021/022 gate
-  regressions both ways). Total backend: **131 passed**
-  (`uv run pytest tests/unit tests/integration -q`, 2026-12-27). Live
-  smoke (WU-2B + WU-2C rerun, not part of the suite): 9/10 then A 3/3 —
-  see EVALUATION_REPORT.md. Contract/evaluation suites: no tests yet.
+- Unit: 104 passed (incl. DEC-018/021/022 key, hook, thinking tests and
+  DEC-019 password tests). Integration: 35 passed (incl. WU-1 tests, SSE
+  usage, DEC-021/022 gate regressions both ways, 4 DEC-019 browser-auth
+  tests). Total backend: **139 passed**
+  (`uv run pytest tests/unit tests/integration -q`, 2026-12-27; verified
+  after migration 0004 downgrade and re-upgrade). Live smoke (WU-2B +
+  WU-2C rerun, not part of the suite): 9/10 then A 3/3 — see
+  EVALUATION_REPORT.md. Contract/evaluation suites: no tests yet.
   Frontend: no tests, build not re-run.
 
 ## Blockers / risks
@@ -319,9 +325,13 @@ WU-2D committed (`6fd8519`, unpushed at time of writing — push is a
 separate approval). WU-2E A/B done (DEC-023): Flash-Lite@medium adopted
 as primary by env; owner sets `LLM_MODEL=gemini-3.5-flash-lite` and
 `LLM_THINKING=medium` in `backend/.env` (values only there, never in
-chat). Next proposed work unit: **WU-3 / Phase 3C** — Argon2 password
-signup/login + browser session/CSRF/CORS (install + migration 0004
-under separate approvals, DEC-019). Frontend (WU-5) depends on it.
+chat). WU-3 / Phase 3C done (DEC-019): Argon2id signup/login, browser
+sessions + CSRF, CORS; migration 0004 applied locally with
+downgrade/re-upgrade proof (139 tests). Next proposed work unit:
+**WU-4** — ownership-checked REST cart/order reads + Genie cart-edit
+wrappers (set/remove quantity) over the UI-only REST path, with real
+multi-turn resolution via client history + `view_cart` (no migration
+expected). Frontend (WU-5) then consumes browser auth + these reads.
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

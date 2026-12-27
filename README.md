@@ -14,7 +14,7 @@ could use from Claude, ChatGPT, Gemini, or any MCP client.
 | Area | State |
 |---|---|
 | Commerce backend (services) | ✅ Implemented + DB-tested: search, menu, cart, preview, approval, placement, track/cancel |
-| Auth & profiles | ✅ Hashed opaque tokens, eval-token endpoint (gated), profile read/update. Password signup/login deferred (DEC-008) |
+| Auth & profiles | ✅ Hashed opaque tokens, gated eval-token endpoint, profile read/update, **password signup/login (Argon2id) + browser sessions/CSRF/CORS (DEC-019)** |
 | Catalogue | ✅ 120 restaurants / 3,000 dishes seeded locally from supplied dataset, original IDs preserved |
 | Order simulator | ✅ Persisted lifecycle PLACED → … → DELIVERED, one step per tick |
 | MCP server (`/mcp`) | ✅ Implemented: exactly 8 tools over authenticated Streamable HTTP, verified with our own Python MCP client (MCP Inspector run still pending) |
@@ -22,8 +22,9 @@ could use from Claude, ChatGPT, Gemini, or any MCP client.
 | Evaluation | ⏳ 0/40 intents run yet (Phase 9) — see `docs/EVALUATION_REPORT.md` |
 | Deployment | ⏳ Phase 10 (Neon/hosted DB planned; local Postgres for development) |
 
-Tests: `117 passed` (unit + integration) after WU-1 (budget hard cap,
-city-centroid ETA, menu safety flags, search filters — DEC-017).
+Tests: `139 passed` (unit + integration) after WU-3 (password auth,
+browser sessions, CSRF, CORS — DEC-019; earlier: DEC-017 guardrails,
+DEC-021/022 failover, DEC-023 model A/B).
 Latest commit: `4c09af3`. See `docs/PROJECT_STATE.md` for the
 evidence-backed state and `docs/IMPLEMENTATION_CHECKLIST.md` for the
 phase plan.
@@ -51,9 +52,9 @@ cp .env.example backend/.env   # then set DATABASE_URL etc. locally
 
 cd backend
 uv sync
-uv run alembic upgrade head                       # migrations 0001-0003
+uv run alembic upgrade head                       # migrations 0001-0004
 uv run python scripts/seed_catalogue.py --apply   # APPROVE SEED decision required in this project
-uv run pytest tests/unit tests/integration -q     # currently 117 passed
+uv run pytest tests/unit tests/integration -q     # currently 139 passed
 uv run uvicorn twiggy_genie.main:app --reload     # /health, /ready, /api/profile, /api/eval/token
 ```
 
@@ -90,6 +91,16 @@ Send it as `Authorization: Bearer <token>` for `/api/profile` and for
 cart increases, preview, and placement all reject totals above it
 (DEC-017).
 
+Human accounts (DEC-019): sign up, then log in — the server sets an
+HttpOnly session cookie and returns a `csrf_token` to send as the
+`X-CSRF-Token` header on cookie-authenticated writes:
+
+```sh
+curl -i -c cookies.txt -X POST localhost:8000/api/auth/signup -H 'Content-Type: application/json' \
+  -d '{"email":"you@example.com","password":"a-long-enough-password","diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+curl -b cookies.txt localhost:8000/api/auth/me
+```
+
 ## Dataset
 
 Supplied data lives in `project-docs/dataset/` (120 restaurants,
@@ -110,8 +121,9 @@ cd backend && uv run python scripts/validate_dataset.py
   coordinates (`eta_basis`, DEC-017); profiles carry no personal
   coordinates, and no address is ever invented.
 - Cancellation is allowed only in PLACED/ACCEPTED (DEC-009).
-- No password login, browser session, CORS, or frontend product UI yet
-  (Phases 3C/8). No evaluation results yet (Phase 9). Not deployed.
+- No frontend product UI yet (Phase 8) — password login, browser
+  sessions, CSRF, and CORS exist as APIs for it to consume. No
+  40-intent evaluation results yet (Phase 9). Not deployed.
 - Eight restaurant descriptions contain prompt injections; they are
   seeded verbatim and treated strictly as untrusted data.
 

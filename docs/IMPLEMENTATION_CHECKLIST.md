@@ -19,7 +19,7 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 ## Phase 3 — Auth & profiles
 - [x] 3A: auth_tokens model + migration 0002 code, hashed opaque tokens, `UserContext`, gated eval-token endpoint, profile read/update, unit tests — Done (code)
 - [x] 3B: migration 0002 applied locally, DB-backed auth/security tests, downgrade/re-upgrade proof — Done
-- [ ] 3C: password signup/login decision (DEC-008) — Pending owner decision; schedule before Phase 8. Browser session/CSRF design included.
+- [x] 3C: password signup/login + browser session/CSRF (DEC-019, WU-3) — Done: Argon2id, hashed sessions, CSRF on cookie writes, CORS allowlist; migration 0004 applied locally
 
 ## Phase 4 — Commerce services
 - [x] 4A: cart/confirmation/approval/order models, domain rules, migration 0003 code, DEC-009 — Done (code)
@@ -86,8 +86,9 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [x] WU-2E: live model A/B on Scenario A (DEC-023) — Flash-Lite@medium
   adopted as primary (10.8s, 5/5, primary alone); Helium@minimal and
   Flash baseline failed the adopt rule. Owner env switch pending
-- [ ] WU-3: Argon2 password signup/login + browser session/CSRF/CORS
-  (Phase 3C; argon2-cffi install + migration 0004, separate approvals) — Pending
+- [x] WU-3: Argon2 password signup/login + browser session/CSRF/CORS
+  (DEC-019) — Done: migration 0004 applied locally (downgrade/re-upgrade
+  proven), 139 tests pass. Commit pending its own approval
 - [ ] WU-4: REST cart/order reads + Genie cart-edit wrappers, real
   multi-turn via client history + `view_cart` — Pending
 - [ ] WU-5: React frontend (replace Vite template; Vitest install approval;

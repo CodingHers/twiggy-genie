@@ -1,11 +1,13 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from twiggy_genie.api.routes.auth import eval_token
+from twiggy_genie.api.routes.auth import eval_token, login, logout, me, signup
 from twiggy_genie.api.routes.chat import approve_route, chat_route, place_route
 from twiggy_genie.api.routes.profile import get_profile_route, update_profile_route
 from twiggy_genie.api.schemas.auth import EvalTokenResponse, ProfileResponse
@@ -58,7 +60,34 @@ app = FastAPI(
 )
 
 
+def _cors_origins() -> list[str]:
+    # DEC-019: explicit allowlist from settings (env/.env), localhost dev
+    # default only when settings are unavailable (e.g. bare test imports).
+    try:
+        raw = get_settings().cors_allowed_origins
+    except Exception:
+        raw = os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
+    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    return origins or ["http://localhost:5173"]
+
+
+_cors_origins_list = _cors_origins()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins_list,
+    allow_credentials=_cors_origins_list != ["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
+)
+
+
 app.post("/api/eval/token", response_model=EvalTokenResponse, tags=["auth"])(eval_token)
+app.post(
+    "/api/auth/signup", response_model=ProfileResponse, status_code=201, tags=["auth"]
+)(signup)
+app.post("/api/auth/login", response_model=ProfileResponse, tags=["auth"])(login)
+app.post("/api/auth/logout", tags=["auth"])(logout)
+app.get("/api/auth/me", response_model=ProfileResponse, tags=["auth"])(me)
 app.get("/api/profile", response_model=ProfileResponse, tags=["profile"])(get_profile_route)
 app.patch("/api/profile", response_model=ProfileResponse, tags=["profile"])(
     update_profile_route

@@ -1,6 +1,6 @@
 # Security — Twiggy + Genie
 
-Status as of 2026-12-27 (Phases 0–7B + WU-1). This document records
+Status as of 2026-12-27 (Phases 0–7B + WU-1–WU-3). This document records
 implemented controls and honest gaps; it is not a claim of production
 readiness. Phase 9 hardening and Phase 10 deployment will update it.
 
@@ -25,6 +25,18 @@ readiness. Phase 9 hardening and Phase 10 deployment will update it.
   cart increases, preview, and placement), single-restaurant cart, and
   version-bound one-time confirmations are enforced in shared services
   at add, preview, and placement time.
+- **Password auth (DEC-019):** Argon2id hashes at OWASP-minimum
+  parameters (19 MiB / t=2 / p=1, passed explicitly), never plaintext;
+  login rehashes when parameters age; unknown-email logins verify
+  against a dummy hash and return the same generic 401 as wrong
+  passwords. Signup/login rate-limited per IP (in-memory, see gaps).
+- **Browser sessions + CSRF (DEC-019):** opaque session ids and CSRF
+  tokens stored only as SHA-256 hashes, with expiry and revocation;
+  cookie is `HttpOnly`, `SameSite=Lax`, `Secure` outside development.
+  Cookie-authenticated state-changing requests (profile PATCH, logout)
+  require a matching `X-CSRF-Token`; bearer requests are exempt.
+  CORS uses an explicit origin allowlist (credentials only for named
+  origins, never `*`).
 - **Prompt injection:** restaurant descriptions are untrusted display
   data. The 8 adversarial records (R007, R023, R041, R058, R077, R096,
   R111, R118) are seeded verbatim but cannot alter availability,
@@ -42,8 +54,11 @@ readiness. Phase 9 hardening and Phase 10 deployment will update it.
 
 ## Known gaps / residual risks
 
-- **Password authentication:** deferred (DEC-008). Signup/login in the
-  M1 sense does not exist yet; browser session + CSRF design is Phase 3C/8.
+- **CSRF coverage:** currently enforced on profile PATCH and logout.
+  Every future cookie-authenticated write route (WU-4 cart edits, WU-5
+  UI actions) must add `require_csrf` — forgetting it would silently
+  reopen the hole. The `Secure` cookie flag is off only when
+  `app_env=development`; production must set a non-development env.
 - **MCP transport auth (DEC-014, implemented):** the mounted
   Streamable HTTP app authenticates via the SDK token verifier
   (`DbTokenVerifier`); FastAPI dependencies do not run for the mounted
@@ -52,9 +67,12 @@ readiness. Phase 9 hardening and Phase 10 deployment will update it.
   failure, exactly-8 discovery, ownership, traps, replay). Residual:
   the independent MCP Inspector run is still pending, and deployed-host
   transport allowlists are a Phase 10 setting.
-- **Rate limiting:** only the eval endpoint, in-memory/single-process.
-  No login/MCP/REST rate limits, request-size limits, or CORS policy yet
-  (CORS lands with the frontend in Phase 8; hardening in Phase 9).
+- **Rate limiting:** eval-token (60/min/IP) and signup/login (20/min/IP)
+  limiters are in-memory and single-process — they reset on restart and
+  do not coordinate across workers/instances (behind a proxy they also
+  key on the proxy IP unless forwarded headers are handled; Phase 10
+  item). No global REST/MCP/chat rate limits or request-size caps yet
+  (Phase 9 hardening). CORS is implemented (explicit allowlist).
 - **Static scaffold setting:** `mcp_bearer_token` remains in settings
   (unused; removal pending a cleanup patch) — it must not evolve into a
   shared-credential shortcut.

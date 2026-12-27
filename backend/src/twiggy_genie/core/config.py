@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     # (GOOGLE_API_KEY, GROQ_API_KEY above).
     llm_fallback_provider: str | None = None
     llm_fallback_model: str | None = None
+
+    # DEC-019 (WU-3): browser session + CORS. Expiry is a working
+    # assumption (7 days); CORS origins are an explicit allowlist.
+    browser_session_expiry_hours: int = 168
+    browser_cookie_name: str = "twiggy_session"
+    cors_allowed_origins: str = "http://localhost:5173"
     mcp_url: str = "http://127.0.0.1:8000/mcp"
     genie_max_tool_steps: int = 6
     genie_tool_timeout_seconds: float = 8.0
