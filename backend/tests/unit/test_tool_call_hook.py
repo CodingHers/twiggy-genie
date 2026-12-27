@@ -182,6 +182,54 @@ def test_wu9_round2_budget_quantity_guard():
     assert "confirm" in texts[0].lower()
 
 
+def test_wu9_picker_skips_unmatched_specific_food():
+    """Completion must not auto-add an unrelated dish when the user named
+    a specific food no seen dish matches (icecream vs desserts)."""
+    from twiggy_genie.genie.orchestrator import _pick_completion_dish
+
+    state = {"dishes_seen": {"D1": {
+        "id": "D1", "name": "Gulab Jamun", "restaurant_id": "R9",
+        "price_paise": 10000, "prep_minutes": 10,
+        "diet_ok": True, "allergen_conflict": False, "allergens": [],
+    }}}
+    assert _pick_completion_dish("order me icecream under 20 mins", state) is None
+    # Generic category requests may still complete with the cheapest safe.
+    pick = _pick_completion_dish("a dessert under 150", state)
+    assert pick is not None and pick["id"] == "D1"
+
+
+def test_wu9_picker_respects_eta_cap():
+    """ETA cap: restaurant ETA 23 min cannot satisfy "under 20 mins"."""
+    from twiggy_genie.genie.orchestrator import _eta_cap_minutes, _pick_completion_dish
+
+    assert _eta_cap_minutes("order ice cream under 20 mins") == 20
+    assert _eta_cap_minutes("vegetarian dinner in 30 minutes") == 30
+    state = {
+        "dishes_seen": {"D1": {
+            "id": "D1", "name": "Vanilla Ice Cream", "restaurant_id": "R1",
+            "price_paise": 15000, "prep_minutes": 5,
+            "diet_ok": True, "allergen_conflict": False, "allergens": [],
+        }},
+        "restaurant_eta": {"R1": 23},
+    }
+    assert _pick_completion_dish("order ice cream under 20 mins", state) is None
+    assert _pick_completion_dish("order ice cream under 30 mins", state)["id"] == "D1"
+
+
+def test_hook_tracks_restaurant_eta():
+    """Hook records per-restaurant ETA from search results for guards."""
+    ctx, deps = _ctx()
+    state = {"tools_executed": 0, "tool_names": [], "restaurant_eta": {}}
+
+    async def search_call(name, args):
+        return {"result": [{"id": "R1", "eta_minutes": 23, "name": "Dessert Co"}]}
+
+    asyncio.run(_process_tool_call(
+        ctx, search_call, "search_restaurants", {"city": "Bengaluru"}, state=state
+    ))
+    assert state["restaurant_eta"] == {"R1": 23}
+
+
 def test_hook_captures_preview():
     ctx, deps = _ctx()
     result = asyncio.run(

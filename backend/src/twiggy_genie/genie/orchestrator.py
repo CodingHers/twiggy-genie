@@ -220,9 +220,11 @@ def _is_vague_prompt(prompt: str) -> bool:
 
 
 def _budget_cap_paise(prompt: str) -> int | None:
+    # Negative lookahead: "under 30 mins" is an ETA cap, not money.
     match = re.search(
         r"(?:under|below|within|less than|max(?:imum)?(?:\s+of)?)\s*"
-        r"(?:₹|rs\.?|rupees?)?\s*(\d[\d,]*)",
+        r"(?:₹|rs\.?|rupees?)?\s*(\d[\d,]*)\b"
+        r"(?!\s*(?:mins?|minutes?|hours?)\b)",
         (prompt or "").lower().replace(",", ""),
     )
     return int(match.group(1)) * 100 if match else None
@@ -282,6 +284,19 @@ def _named_conflict(prompt: str, state: dict) -> dict | None:
     return None
 
 
+_CATEGORY_TOKENS = {
+    "dessert", "desserts", "dinner", "lunch", "breakfast", "snack", "snacks",
+}
+
+
+def _eta_cap_minutes(prompt: str) -> int | None:
+    match = re.search(
+        r"(?:under|within|in)\s*(\d+)\s*(?:mins?|minutes?)\b",
+        (prompt or "").lower(),
+    )
+    return int(match.group(1)) if match else None
+
+
 def _pick_completion_dish(prompt: str, state: dict) -> dict | None:
     """Deterministic best safe dish, or None (see DEC-029/WU-9 rules)."""
     if _is_cart_edit_prompt(prompt) or _is_vague_prompt(prompt):
@@ -290,6 +305,26 @@ def _pick_completion_dish(prompt: str, state: dict) -> dict | None:
         return None  # refusal path takes precedence over adding
     candidates = _safe_candidates(prompt, state)
     if not candidates:
+        return None
+    # Respect an explicit ETA cap using tracked restaurant ETAs (prep
+    # time alone is a floor: a dish whose prep exceeds the cap cannot fit).
+    eta_cap = _eta_cap_minutes(prompt)
+    if eta_cap is not None:
+        restaurant_eta = state.get("restaurant_eta") or {}
+        candidates = [
+            d for d in candidates
+            if (restaurant_eta.get(d.get("restaurant_id") or "") or 0) <= eta_cap
+            and (d.get("prep_minutes") or 0) <= eta_cap
+        ] if restaurant_eta else [
+            d for d in candidates if (d.get("prep_minutes") or 0) <= eta_cap
+        ]
+        if not candidates:
+            return None
+    # Never auto-add an unrelated dish when the user named a specific
+    # food that no seen dish matches (e.g. "icecream" when only desserts
+    # exist): completion only for named matches or generic categories.
+    best_match = max(_name_match(prompt, d) for d in candidates)
+    if best_match == 0 and not (_tokens(prompt) & _CATEGORY_TOKENS):
         return None
     wants_spicy = "spicy" in _tokens(prompt) and "less spicy" not in prompt.lower() \
         and "not spicy" not in prompt.lower() and "mild" not in _tokens(prompt)

@@ -27,6 +27,35 @@ interface Props {
   onOrderPlaced: () => void;
 }
 
+const TOOL_LABELS: Record<string, string> = {
+  search_restaurants: "Searching restaurants",
+  get_menu: "Viewing menu",
+  add_to_cart: "Adding to cart",
+  view_cart: "Viewing cart",
+  preview_order: "Preparing checkout preview",
+  place_order: "Placing order",
+  track_order: "Tracking order",
+  cancel_order: "Cancelling order",
+  set_cart_item_quantity: "Updating quantity",
+  remove_cart_item: "Removing item",
+  update_profile_preference: "Updating profile",
+};
+
+function toolLabel(name: string): string {
+  return TOOL_LABELS[name] ?? name.replace(/_/g, " ");
+}
+
+/** Group consecutive runs of the same tool (e.g. 3 searches) into one row. */
+function groupTools(tools: ToolTrace[]): ToolTrace[][] {
+  const groups: ToolTrace[][] = [];
+  for (const t of tools) {
+    const last = groups[groups.length - 1];
+    if (last && last[0].name === t.name) last.push(t);
+    else groups.push([t]);
+  }
+  return groups;
+}
+
 function stringifyShort(value: unknown): string {
   try {
     const text = JSON.stringify(value, null, 2) ?? "";
@@ -180,15 +209,28 @@ export default function ChatPanel({ onOrderPlaced }: Props) {
             {m.text && <p className="msg-text">{m.text}</p>}
             {m.tools.length > 0 && (
               <div className="tool-traces">
-                {m.tools.map((t) => (
-                  <details key={t.id || t.name} className="tool-trace">
-                    <summary>
-                      {t.name} — {t.status === "running" ? "running…" : "done"}
-                    </summary>
-                    <pre>args: {t.argsText}</pre>
-                    {t.resultText && <pre>result: {t.resultText}</pre>}
-                  </details>
-                ))}
+                {groupTools(m.tools).map((group, gi) => {
+                  const running = group.some((t) => t.status === "running");
+                  const label = toolLabel(group[0].name);
+                  const title =
+                    group.length > 1
+                      ? `${label} ×${group.length}`
+                      : label;
+                  return (
+                    <details key={`${group[0].id}-${gi}`} className="tool-trace">
+                      <summary>
+                        {title} — {running ? "running…" : "done"}
+                      </summary>
+                      {group.map((t, i) => (
+                        <div key={t.id || `${t.name}-${i}`}>
+                          {group.length > 1 && <p className="trace-step">#{i + 1}</p>}
+                          <pre>args: {t.argsText}</pre>
+                          {t.resultText && <pre>result: {t.resultText}</pre>}
+                        </div>
+                      ))}
+                    </details>
+                  );
+                })}
               </div>
             )}
             {m.preview && (

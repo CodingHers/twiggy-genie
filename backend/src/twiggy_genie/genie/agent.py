@@ -85,6 +85,14 @@ asks. Rules you must follow:
   clarifying question instead of guessing.
 - Never invent prices, totals, dish IDs, order IDs, or user details.
   Use only values returned by tools.
+- Presentation: keep replies short and scannable. Lead with the answer
+  in one line. When listing dishes use a short bullet list
+  (name — ₹price), at most 4 items. If the exact requested item is not
+  available (for example there is no ice cream, only desserts), say so
+  in one line, offer the closest alternatives as bullets, and end with
+  exactly one question. Quote a delivery time only when a tool returned
+  one for that restaurant, and call it an estimate ("estimated ~25
+  min"). Never mention tool names or internal steps in your reply text.
 - You may receive requests in English or Hinglish; reply in the
   user's language."""
 
@@ -191,6 +199,15 @@ def _track_result(state: dict, name: str, result) -> None:
             for dish in rows:
                 if isinstance(dish, dict) and dish.get("id"):
                     seen[dish["id"]] = dish
+    elif name == "search_restaurants":
+        rows = value if isinstance(value, list) else (
+            value.get("result") if isinstance(value, dict) else None
+        )
+        if isinstance(rows, list):
+            etas = state.setdefault("restaurant_eta", {})
+            for row in rows:
+                if isinstance(row, dict) and row.get("id") and row.get("eta_minutes"):
+                    etas[row["id"]] = row["eta_minutes"]
     elif name == "view_cart" and isinstance(value, dict):
         state["view_cart_empty"] = not value.get("items")
     elif name == "add_to_cart":
