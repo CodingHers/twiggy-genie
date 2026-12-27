@@ -39,7 +39,10 @@ class Settings(BaseSettings):
     mcp_url: str = "http://127.0.0.1:8000/mcp"
     genie_max_tool_steps: int = 6
     genie_tool_timeout_seconds: float = 8.0
-    genie_turn_timeout_seconds: float = 30.0
+    # DEC-021 (WU-2C): raised from 30s after the 2026-12-27 live smoke,
+    # where free-tier Gemini timed out mid-turn on large tool contexts.
+    # Still a hard bound per attempt; tool timeouts stay at 8s.
+    genie_turn_timeout_seconds: float = 90.0
     confirmation_ttl_minutes: int = 5  # DEC-006 working assumption, not contract
 
     # Order simulator (Phase 5, DEC-010 working assumptions, not contract).

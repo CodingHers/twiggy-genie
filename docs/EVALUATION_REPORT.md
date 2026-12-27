@@ -68,6 +68,18 @@ discipline, 90s turn timeout, usage-on-error, rerun A only). Gemini
 503 high-demand was also observed live — eval scheduling must expect
 transient provider failures and resumable runs.
 
+**WU-2C rerun of Scenario A (same day, `--only a`): PASS, 3/3 checks,
+19.0s** — one filtered search + one menu, usage 9083 in / 1241 out
+(3 requests, 2 tool calls), no order placed. Two honest caveats from
+the server log: (1) completion came via the Groq fallback after a
+Gemini 503 that arrived *after* tools had executed — the fallback
+gate was bypassed under the live event race (only read tools ran, so
+nothing was duplicated in this instance); the gate is now hardened
+with an orchestrator-owned hook counter + usage signal (DEC-021) and
+covered by regression tests. (2) The model presented dish choices
+instead of calling `add_to_cart`/`preview_order`, so live preview
+completion remains unobserved until the Phase 9 eval.
+
 ## Results
 
 | Layer | Attempted | Passed | Blocked | Notes |

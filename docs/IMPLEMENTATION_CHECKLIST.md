@@ -75,6 +75,10 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
   9/10 checks passed; Scenario A failed (30s timeout + Groq 429 TPM on
   large context, no order placed). See EVALUATION_REPORT.md. WU-2C fix
   proposed next; script + docs commit pending its own approval
+- [x] WU-2C: prompt/filter discipline, 90s turn timeout, usage-on-error,
+  hardened fallback gate (DEC-021) — Done: Scenario A rerun PASS (19.0s,
+  via Groq fallback after late Gemini 503; gate bypass found in log
+  review and fixed). Commit pending its own approval
 - [ ] WU-3: Argon2 password signup/login + browser session/CSRF/CORS
   (Phase 3C; argon2-cffi install + migration 0004, separate approvals) — Pending
 - [ ] WU-4: REST cart/order reads + Genie cart-edit wrappers, real

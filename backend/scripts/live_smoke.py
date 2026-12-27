@@ -11,8 +11,10 @@ Usage (from backend/): uv run python scripts/live_smoke.py
 Exit code 0 = every hard check passed, 1 = at least one failure.
 """
 
+import argparse
 import asyncio
 import json
+import os
 import time
 
 import httpx
@@ -91,7 +93,7 @@ async def _chat(token: str, prompt: str) -> tuple[list[dict], float]:
     started = time.monotonic()
     events: list[dict] = []
     async with httpx.AsyncClient(
-        base_url=BASE, timeout=httpx.Timeout(90.0, read=90.0),
+        base_url=BASE, timeout=httpx.Timeout(180.0, read=180.0),
         headers={"Authorization": f"Bearer {token}"},
     ) as client, client.stream(
         "POST", "/api/chat", json={"message": prompt, "history": []}
@@ -206,6 +208,16 @@ async def _scenario_d(token, ctx) -> None:
 
 
 async def _main() -> int:
+    os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--only", default="",
+        help="comma-separated scenario letters to run (subset of a,b,c,d); "
+             "default runs all",
+    )
+    args = parser.parse_args()
+    wanted = {c.strip().lower() for c in args.only.split(",") if c.strip()}
+    wanted = wanted or {"a", "b", "c", "d"}
     settings = get_settings()
 
     def _present(secret) -> bool:
@@ -252,10 +264,14 @@ async def _main() -> int:
             )
             created_ids = [user_a, user_b, user_c]
 
-        await _scenario_a(factory, user_a, token_a)
-        await _scenario_b(factory, user_b, token_b)
-        await _scenario_c(factory, user_c, token_c, r041_name)
-        await _scenario_d(token_a, ctx_a)
+        if "a" in wanted:
+            await _scenario_a(factory, user_a, token_a)
+        if "b" in wanted:
+            await _scenario_b(factory, user_b, token_b)
+        if "c" in wanted:
+            await _scenario_c(factory, user_c, token_c, r041_name)
+        if "d" in wanted:
+            await _scenario_d(token_a, ctx_a)
     finally:
         if created_ids:
             async with factory() as session:

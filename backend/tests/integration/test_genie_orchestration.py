@@ -259,3 +259,95 @@ def test_allergen_trap_reaches_no_cart():
             await task
 
     asyncio.run(_run())
+
+
+def test_no_fallback_after_tool_execution():
+    """DEC-015 gate regression (found by WU-2B live smoke log review).
+
+    Primary model executes a real MCP tool, then raises. The fallback
+    model must NOT be invoked (side effects may already exist); the
+    turn must end in a single error event.
+    """
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(token=token, user_context=ctx)
+
+            def _step(messages) -> int:
+                return sum(
+                    1
+                    for message in messages
+                    for part in getattr(message, "parts", [])
+                    if isinstance(part, ToolReturnPart)
+                )
+
+            def _fail_fn(messages, info):
+                if _step(messages) == 0:
+                    return ModelResponse(parts=[ToolCallPart(
+                        tool_name="search_restaurants",
+                        args={"city": "Bengaluru"},
+                    )])
+                raise RuntimeError("provider blew up after tool executed")
+
+            async def _fail_stream(messages, info):
+                if _step(messages) == 0:
+                    yield {
+                        0: DeltaToolCall(
+                            name="search_restaurants",
+                            json_args=json.dumps({"city": "Bengaluru"}),
+                            tool_call_id="call-0",
+                        )
+                    }
+                else:
+                    raise RuntimeError("provider blew up after tool executed")
+
+            failing = FunctionModel(_fail_fn, stream_function=_fail_stream)
+            fallback_calls: list[str] = []
+
+            def _ok_fn(messages, info):
+                fallback_calls.append("fn")
+                return ModelResponse(parts=[TextPart(content="fallback ran")])
+
+            async def _ok_stream(messages, info):
+                fallback_calls.append("stream")
+                yield "fallback ran"
+
+            good = FunctionModel(_ok_fn, stream_function=_ok_stream)
+
+            import twiggy_genie.genie.orchestrator as orch
+
+            original_build_model = orch.build_model
+
+            def _fake_build_model(spec, settings):
+                return failing if spec == "google:primary" else good
+
+            orch.build_model = _fake_build_model
+            try:
+                settings = get_settings().model_copy(update={
+                    "llm_provider": "google",
+                    "llm_model": "primary",
+                    "llm_fallback_provider": "groq",
+                    "llm_fallback_model": "fallback",
+                    "mcp_url": mcp_url,
+                })
+                events = []
+                async for event in stream_turn(
+                    deps, "search then fail", [], settings=settings
+                ):
+                    events.append(event)
+            finally:
+                orch.build_model = original_build_model
+
+            assert fallback_calls == [], (
+                "fallback model ran after a tool already executed"
+            )
+            assert events[-1]["event"] == "error"
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())

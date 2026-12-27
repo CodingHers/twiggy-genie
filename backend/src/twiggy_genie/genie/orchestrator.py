@@ -20,7 +20,6 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
-    PartDeltaEvent,
     TextPart,
     TextPartDelta,
     UserPromptPart,
@@ -59,6 +58,19 @@ def _jsonable(value: Any, depth: int = 0) -> Any:
     return text[:2000]
 
 
+def _usage_dict_from_usage(usage) -> dict | None:
+    if usage is None:
+        return None
+    return {
+        "input_tokens": int(usage.input_tokens or 0),
+        "output_tokens": int(usage.output_tokens or 0),
+        "total_tokens": int(usage.total_tokens or 0),
+        "requests": int(usage.requests or 0),
+        "tool_calls": int(usage.tool_calls or 0),
+        "cost": str(usage.cost) if usage.cost is not None else None,
+    }
+
+
 def _usage_dict(result) -> dict | None:
     """Run usage from the final result (DEC-018).
 
@@ -71,16 +83,24 @@ def _usage_dict(result) -> dict | None:
         usage = result.usage
     except Exception:
         return None
-    if usage is None:
+    return _usage_dict_from_usage(usage)
+
+
+def _handle_usage(handle) -> dict | None:
+    """Best-effort usage from a still-running/failed stream handle.
+
+    DEC-021: failed turns should still report what they spent. The
+    handle exposes ``result`` (None until complete) and a live
+    ``usage`` property that raises before iteration starts; either may
+    be unavailable after cancellation, hence the defensive fallback.
+    """
+    try:
+        result = handle.result
+        if result is not None:
+            return _usage_dict(result)
+        return _usage_dict_from_usage(handle.usage)
+    except Exception:
         return None
-    return {
-        "input_tokens": int(usage.input_tokens or 0),
-        "output_tokens": int(usage.output_tokens or 0),
-        "total_tokens": int(usage.total_tokens or 0),
-        "requests": int(usage.requests or 0),
-        "tool_calls": int(usage.tool_calls or 0),
-        "cost": str(usage.cost) if usage.cost is not None else None,
-    }
 
 
 def _history_messages(history: list[dict] | None):
@@ -123,11 +143,17 @@ async def stream_turn(
     last_error: Exception | None = None
     for attempt_index, spec in enumerate(specs):
         attempt_deps = _fresh_deps(deps)
+        # DEC-021: orchestrator-owned execution counter, incremented by
+        # the toolset hook itself (see agent._process_tool_call). The
+        # fallback gate must not rely on deps identity or on stream
+        # events having been consumed before a provider error.
+        attempt_state: dict = {"tools_executed": 0}
         try:
             agent = build_agent(
                 build_model(spec, settings),
                 settings.mcp_url,
                 settings.genie_tool_timeout_seconds,
+                state=attempt_state,
             )
         except ModelNotConfigured as exc:
             yield {"event": "error", "data": {"code": "model_not_configured",
@@ -135,8 +161,9 @@ async def stream_turn(
             return
         final_text: str | None = None
         final_usage: dict | None = None
+        stream_handle = None
         try:
-            async with agent.run_stream_events(
+            stream_handle = agent.run_stream_events(
                 prompt,
                 deps=attempt_deps,
                 message_history=_history_messages(history),
@@ -145,7 +172,8 @@ async def stream_turn(
                     request_limit=settings.genie_max_tool_steps + 2,
                 ),
                 timeout=settings.genie_turn_timeout_seconds,
-            ) as events:
+            )
+            async with stream_handle as events:
                 async for event in events:
                     kind = getattr(event, "event_kind", "")
                     if kind == "part_delta" and isinstance(
@@ -202,9 +230,13 @@ async def stream_turn(
             last_error = exc
             log.warning("genie_turn_failed", attempt=attempt_index,
                         error_type=type(exc).__name__, error=str(exc))
+            if final_usage is None and stream_handle is not None:
+                final_usage = _handle_usage(stream_handle)
             can_fallback = (
                 attempt_index + 1 < len(specs)
+                and attempt_state["tools_executed"] == 0
                 and attempt_deps.tools_executed == 0
+                and (final_usage or {}).get("tool_calls", 0) == 0
                 and not emitted_content
             )
             if can_fallback:
@@ -213,7 +245,8 @@ async def stream_turn(
             if type(exc).__name__ == "UsageLimitExceeded":
                 code = "tool_step_limit"
             yield {"event": "error", "data": {"code": code,
-                                              "message": "model provider error"}}
+                                              "message": "model provider error",
+                                              "usage": final_usage}}
             return
     yield {"event": "error", "data": {"code": "provider_error",
                                       "message": "model provider error"}}

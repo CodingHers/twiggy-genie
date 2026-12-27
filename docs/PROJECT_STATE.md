@@ -210,9 +210,15 @@ owner decision — repo still has 0 commits.
   (8K tokens/min; SDK retries 11s/36s) and also timed out →
   `provider_error` after ~60s. No order was placed (safety held).
   Root cause class: oversized tool context (20 full restaurants +
-  25-dish menus resent each step) vs free-tier latency/TPM. Fix is
-  proposed as WU-2C (prompt/filter discipline, 90s turn timeout,
-  usage-on-error capture, rerun A only) — not yet approved.
+  25-dish menus resent each step) vs free-tier latency/TPM. WU-2C
+  applied (DEC-021: prompt/filter discipline, 90s turn bound,
+  usage-on-error, hardened fallback gate); Scenario A rerun **passed**
+  (19.0s, 3/3) via Groq fallback after a late Gemini 503 — log review
+  caught a fallback-gate bypass under the live event race (read tools
+  only, nothing duplicated), now fixed with an orchestrator-owned
+  hook counter + usage signal and regression tests (128-suite). The
+  model presented choices rather than previewing; live preview
+  completion remains for the Phase 9 eval to measure.
 - MCP Inspector independent verification of `/mcp` is still pending
   (own-client HTTP tests are the primary evidence, DEC-014).
 - Neon (deployment DB) is not provisioned; pooled-vs-direct endpoint and
@@ -232,12 +238,12 @@ owner decision — repo still has 0 commits.
 
 ## Tests
 
-- Unit: 95 passed (incl. DEC-018 config/key-wiring tests). Integration:
-  29 passed (incl. WU-1 budget-cap, search-filter/ETA, MCP
-  flags/ETA/budget-trap, and SSE usage assertions). Total backend:
-  **124 passed** (`uv run pytest tests/unit tests/integration -q`,
-  2026-12-27). Live smoke (WU-2B, not part of the suite): 9/10 checks
-  passed — see EVALUATION_REPORT.md Phase 7C section. Contract/
+- Unit: 98 passed (incl. DEC-018 key-wiring and DEC-021 hook-counter
+  tests). Integration: 30 passed (incl. WU-1 tests, SSE usage, and the
+  DEC-021 no-fallback-after-execution regression). Total backend:
+  **128 passed** (`uv run pytest tests/unit tests/integration -q`,
+  2026-12-27). Live smoke (WU-2B + WU-2C rerun, not part of the suite):
+  9/10 then Scenario A 3/3 — see EVALUATION_REPORT.md. Contract/
   evaluation suites: no tests yet. Frontend: no tests, build not re-run.
 
 ## Blockers / risks
@@ -294,12 +300,15 @@ WU-2B live smoke done 2026-12-27 (9/10 checks; Scenario A failed on
 timeouts/429s — see EVALUATION_REPORT.md). WU-2A committed as `84ab9d8`;
 WU-2B script + docs awaiting their own commit approval.
 
-Next proposed work unit: **WU-2C** — fix Scenario A before any further
-live work: prompt/filter discipline (filtered search, one restaurant,
-one menu, stated budget passed to preview), turn timeout 30s→90s,
-usage capture on the error path, `live_smoke.py --only` rerun of
-Scenario A. No MCP/service contract changes. Password signup/login
-(Argon2) remains WU-3 / Phase 3C (DEC-008, DEC-019).
+WU-2C applied (DEC-021), verified at 128 tests, awaiting commit
+approval. Next proposed work unit: **Helium spike** (owner-raised;
+`gemini-helium` verified to exist/stable/free in official docs):
+offline PydanticAI 2.84 construction check first (no cost), and only
+if that passes, one env-only live Scenario A run
+(`LLM_MODEL=gemini-helium`) under its own approval — adopt only if it
+beats the WU-2C Flash baseline on latency with equal tool precision,
+keeping Groq as fallback. Password signup/login (Argon2) remains
+WU-3 / Phase 3C (DEC-008, DEC-019).
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

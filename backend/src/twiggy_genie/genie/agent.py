@@ -7,6 +7,7 @@ HTTP — in-process/stdio/cached-tools shortcuts are never used.
 """
 
 import asyncio
+import functools
 import os
 
 from pydantic_ai import Agent
@@ -26,6 +27,13 @@ asks. Rules you must follow:
   dietary rules, or approvals.
 - The user's diet/allergen rules are enforced by the backend; never
   claim a dish is safe unless the tools accepted it.
+- Search efficiently: pass filters (city, cuisine, veg_only,
+  max_price_paise, max_eta_minutes) so result sets stay small. Choose a
+  single best restaurant and call get_menu once for it; call get_menu
+  for another restaurant only if the user asks to compare or change.
+- If the user states any budget or maximum (for example "under 300"),
+  pass it to preview_order as max_total_paise (rupees x 100) so the
+  preview itself enforces that maximum.
 - After preview_order, STOP and present the preview. Ordering is only
   ever completed after the user explicitly approves in the UI; you
   cannot place orders yourself.
@@ -55,8 +63,14 @@ def _extract_preview(result) -> dict | None:
     return None
 
 
-async def _process_tool_call(ctx, call_tool, name: str, tool_args: dict):
-    """Policy hook wrapping every MCP call made by the model."""
+async def _process_tool_call(ctx, call_tool, name: str, tool_args: dict, *, state=None):
+    """Policy hook wrapping every MCP call made by the model.
+
+    ``state`` (DEC-021) is a per-attempt mutable counter owned by the
+    orchestrator. It exists because the fallback gate must not depend
+    solely on ``deps.tools_executed`` identity or on stream events
+    having been consumed before a provider error surfaces.
+    """
     deps: GenieDeps = ctx.deps
     try:
         validated = validate_tool_call(name, tool_args)
@@ -64,6 +78,8 @@ async def _process_tool_call(ctx, call_tool, name: str, tool_args: dict):
         deps.rejected_calls += 1
         return ToolReturn(return_value={"error": str(exc)})
     deps.tools_executed += 1
+    if state is not None:
+        state["tools_executed"] = state.get("tools_executed", 0) + 1
     try:
         result = await asyncio.wait_for(
             call_tool(name, validated), timeout=deps.tool_timeout_seconds
@@ -75,11 +91,11 @@ async def _process_tool_call(ctx, call_tool, name: str, tool_args: dict):
     return result
 
 
-def make_toolset(mcp_url: str, tool_timeout_seconds: float) -> MCPToolset:
+def make_toolset(mcp_url: str, tool_timeout_seconds: float, state=None) -> MCPToolset:
     return MCPToolset(
         mcp_url,
         auth=_auth_token,
-        process_tool_call=_process_tool_call,
+        process_tool_call=functools.partial(_process_tool_call, state=state),
         tool_error_behavior="failed",
         include_instructions=False,
         cache_tools=False,
@@ -88,8 +104,8 @@ def make_toolset(mcp_url: str, tool_timeout_seconds: float) -> MCPToolset:
     )
 
 
-def build_agent(model, mcp_url: str, tool_timeout_seconds: float) -> Agent:
-    toolset = make_toolset(mcp_url, tool_timeout_seconds)
+def build_agent(model, mcp_url: str, tool_timeout_seconds: float, state=None) -> Agent:
+    toolset = make_toolset(mcp_url, tool_timeout_seconds, state=state)
     return Agent(
         model,
         deps_type=GenieDeps,
