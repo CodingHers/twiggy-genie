@@ -115,6 +115,32 @@ def _history_messages(history: list[dict] | None):
     return messages or None
 
 
+def _profile_context(deps: GenieDeps) -> str:
+    """Verified profile defaults for the system prompt (DEC-026).
+
+    Built server-side from the authenticated UserContext — never from
+    model or client input — so the model can default to the user's
+    diet/allergens/city/budget/address instead of asking for them.
+    Backend services still enforce every rule regardless of prompting.
+    """
+    ctx = deps.user_context
+    if ctx.default_budget_paise is None:
+        budget = "not set"
+    else:
+        budget = f"Rs {ctx.default_budget_paise / 100:g}"
+    allergens = ", ".join(sorted(ctx.allergens)) or "none"
+    address = ctx.address_line or "not set"
+    return "\n".join(
+        [
+            f"- diet: {ctx.diet}",
+            f"- allergens: {allergens}",
+            f"- city: {ctx.city}",
+            f"- default budget: {budget}",
+            f"- delivery address: {address}",
+        ]
+    )
+
+
 def _fresh_deps(base: GenieDeps) -> GenieDeps:
     return GenieDeps(
         token=base.token,
@@ -143,6 +169,7 @@ async def stream_turn(
 
     emitted_content = False
     emitted_text = False
+    profile_context = _profile_context(deps)
     turn_started = time.monotonic()
     last_error: Exception | None = None
     for attempt_index, spec in enumerate(specs):
@@ -151,7 +178,11 @@ async def stream_turn(
         # incremented by the toolset hook itself (agent._process_tool_call).
         # The fallback gate must not rely on deps identity or on stream
         # events having been consumed before a provider error.
-        attempt_state: dict = {"tools_executed": 0, "tool_names": []}
+        attempt_state: dict = {
+            "tools_executed": 0,
+            "tool_names": [],
+            "tool_fingerprints": set(),
+        }
         # DEC-022 fast failover: primary attempt (when a fallback exists)
         # gets a short whole-run budget, a first-event deadline, and no
         # SDK retries; the fallback attempt gets the remaining budget.
@@ -168,6 +199,7 @@ async def stream_turn(
                 settings.genie_tool_timeout_seconds,
                 state=attempt_state,
                 model_settings=model_settings,
+                profile_context=profile_context,
             )
         except ModelNotConfigured as exc:
             yield {"event": "error", "data": {"code": "model_not_configured",
@@ -267,7 +299,8 @@ async def stream_turn(
                 emitted_text
                 or bool(set(tool_names) & {"add_to_cart", "cancel_order",
                                             "set_cart_item_quantity",
-                                            "remove_cart_item"})
+                                            "remove_cart_item",
+                                            "update_profile_preference"})
                 or (attempt_deps.tools_executed > 0 and not tool_names)
                 or (usage_tool_calls > 0 and not tool_names)
             )

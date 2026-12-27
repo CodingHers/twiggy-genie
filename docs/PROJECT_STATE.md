@@ -250,6 +250,24 @@ owner decision — repo still has 0 commits.
   gate). Verified: **143 passed** (104 unit + 39 integration incl. REST
   bearer/cookie/CSRF flows and a fake-model multi-turn quantity edit).
   No migration.
+- DEC-025 bugfix (found by owner demo testing): cookie-authed chat/place
+  passed an empty Bearer token to the MCP client (`Illegal header value`)
+  → model provider error in the UI. Fixed by issuing a short-lived
+  per-user internal token for cookie calls (revoked after the turn) and
+  adding CSRF to chat/approve/place; verified live with the demo account
+  (login → clarifying reply). Regression tests in `test_browser_auth.py`.
+- DEC-026 bugfix (owner demo testing): verified profile defaults injected
+  into every Genie turn (model no longer asks for city/diet/budget already
+  in the profile), duplicate-call guard + JSON-string args parsing in the
+  policy hook, and a confirmed `update_profile_preference` wrapper tool.
+  Verified live (breakfast flow uses profile city immediately, recovers
+  from an empty cuisine filter without looping) + regression tests.
+- WU-6 runner built (DEC-027 pending Genie layer): `run_eval_intents.py`
+  with service/MCP/Genie layers + red team, resumable JSONL. Service
+  (57✓/0✗/18na) and MCP (49✓/0✗/26na) layers run over all 40 intents;
+  red team 8/8. Genie live layer built but **not run** — separate
+  approval pending (free-tier quota). Full numbers in
+  `docs/EVALUATION_REPORT.md`.
 - WU-5 / Phase 8 (DEC-024): React frontend shipped — auth, streaming
   chat with tool traces, checkout preview + explicit approval (+>₹2,000
   ack), cart panel (backend-verbatim totals), profile editor, order
@@ -269,17 +287,17 @@ owner decision — repo still has 0 commits.
 
 ## Tests
 
-- Unit: 104 passed (incl. DEC-018/021/022 key, hook, thinking tests and
-  DEC-019 password tests). Integration: 46 passed (incl. WU-1 tests, SSE
-  usage, DEC-021/022 gate regressions both ways, DEC-019 browser-auth
-  tests, DEC-020 REST cart/orders + multi-turn wrapper test, 7 DEC-024
-  frontend-serving tests). Total backend: **150 passed**. Frontend:
-  build + lint clean, Vitest **4/4** (SSE parsing, preview gating)
-  (`uv run pytest tests/unit tests/integration -q`, 2026-12-27; verified
-  after migration 0004 downgrade and re-upgrade). Live smoke (WU-2B +
-  WU-2C rerun, not part of the suite): 9/10 then A 3/3 — see
-  EVALUATION_REPORT.md. Contract/evaluation suites: no tests yet.
-  Frontend: no tests, build not re-run.
+- Unit: 117 passed (incl. DEC-018/021/022/026 key, hook, thinking,
+  profile-context, policy tests and DEC-019 password tests).
+  Integration: 49 passed (incl. WU-1 tests, SSE usage, DEC-021/022 gate
+  regressions, DEC-019 browser-auth + DEC-025 cookie-token tests,
+  DEC-020 REST cart/orders + wrapper tests, DEC-024 frontend-serving
+  tests, DEC-026 profile-update wrapper test). Total backend:
+  **166 passed** (`uv run pytest tests/unit tests/integration -q`,
+  2026-12-27). Frontend: build + lint clean, Vitest **4/4** (SSE
+  parsing, preview gating). Live smoke/A-B (WU-2B/2C/2E, not in suite):
+  see EVALUATION_REPORT.md. Contract/evaluation suites: the WU-6
+  runner's service/MCP layers are complete; Genie layer pending.
 
 ## Blockers / risks
 
@@ -343,13 +361,11 @@ chat). WU-3 / Phase 3C done (DEC-019): Argon2id signup/login, browser
 sessions + CSRF, CORS; migration 0004 applied locally with
 downgrade/re-upgrade proof (139 tests). WU-4 done (DEC-020): REST
 cart/orders + Genie cart-edit wrappers, verified at 143 tests, awaiting
-commit approval. Next proposed work unit: **WU-6 / Phase 9** — 40-intent evaluation
-runner (service + MCP + Genie layers reported separately, resumable,
-intent-6 anomaly preserved) plus red-team suite (8 injection records,
-allergen/budget traps, replay, spoofing, cross-user probing), then
-`EVALUATION_REPORT.md` finalised from observed results only. Live
-Genie-layer runs use the DEC-023 Flash-Lite primary within free-tier
-quotas (schedule across days if RPD binds).
+commit approval. WU-6 runner built; service/MCP/red-team layers complete (see
+EVALUATION_REPORT.md). Next: **Genie live layer run** (~40 conversations
+on the DEC-023 Flash-Lite primary, resumable across days if free RPD
+binds) under its own approval, then DEC-027 + final report numbers +
+WU-6 commit. After that: WU-7 deployment proposal.
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

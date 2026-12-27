@@ -45,6 +45,32 @@ def test_hook_rejection_does_not_count_as_execution():
     assert deps.rejected_calls == 1
 
 
+def test_hook_blocks_duplicate_calls_within_a_turn():
+    ctx, deps = _ctx()
+    state = {"tools_executed": 0, "tool_names": []}
+    calls: list[str] = []
+
+    async def counting_call(name, args):
+        calls.append(name)
+        return "ok"
+
+    first = asyncio.run(_process_tool_call(
+        ctx, counting_call, "search_restaurants", {"city": "Pune"}, state=state
+    ))
+    second = asyncio.run(_process_tool_call(
+        ctx, counting_call, "search_restaurants", {"city": "Pune"}, state=state
+    ))
+    # Same call as a JSON string (provider quirk) is also a duplicate.
+    third = asyncio.run(_process_tool_call(
+        ctx, counting_call, "search_restaurants", '{"city": "Pune"}', state=state
+    ))
+    assert first == "ok"
+    assert "duplicate" in second.return_value["error"]
+    assert "duplicate" in third.return_value["error"]
+    assert calls == ["search_restaurants"]
+    assert state["tools_executed"] == 1
+
+
 def test_hook_captures_preview():
     ctx, deps = _ctx()
     result = asyncio.run(

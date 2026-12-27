@@ -265,6 +265,37 @@ def test_model_sets_cart_quantity_via_wrapper():
     asyncio.run(_run())
 
 
+def test_model_updates_profile_after_confirmation():
+    """DEC-026: confirmed profile change flows through REST wrapper."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(
+                token=token,
+                user_context=ctx,
+                api_base_url=f"http://127.0.0.1:{port}",
+            )
+            model = _scripted_model([
+                ("update_profile_preference", {"city": "Pune"}),
+            ])
+            events = await _collect(
+                deps, "yes, update my city to Pune", model, mcp_url
+            )
+            assert events[-1]["event"] == "message_complete"
+            async with factory() as session:
+                profile = await session.get(UserProfile, ctx.user_id)
+                assert profile.city == "Pune"
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
 def test_allergen_trap_reaches_no_cart():
     async def _run():
         server, task, port = await _start_server()

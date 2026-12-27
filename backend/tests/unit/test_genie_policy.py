@@ -63,3 +63,16 @@ def test_disallowed_or_invalid_calls_rejected(name, args):
 def test_non_dict_args_rejected():
     with pytest.raises(PolicyRejection):
         validate_tool_call("view_cart", "x")
+
+
+def test_json_string_args_are_parsed_then_validated():
+    # DEC-026: some providers emit tool args as a JSON string.
+    assert validate_tool_call(
+        "search_restaurants", '{"city": "Pune", "veg_only": true}'
+    ) == {"city": "Pune", "veg_only": True}
+    with pytest.raises(PolicyRejection):
+        validate_tool_call("search_restaurants", '{"city": "Pune", "user_id": "x"}')
+    with pytest.raises(PolicyRejection):
+        validate_tool_call("search_restaurants", "not json")
+    with pytest.raises(PolicyRejection):
+        validate_tool_call("search_restaurants", '["Pune"]')

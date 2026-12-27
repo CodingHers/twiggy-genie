@@ -7,6 +7,8 @@ MCP call). Arguments must match the mirrored schemas exactly — unknown
 fields (e.g. a spoofed user_id) are rejected before any execution.
 """
 
+import json
+
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 
@@ -71,6 +73,16 @@ def validate_tool_call(name: str, args: object) -> dict:
     """Return validated arguments, or raise PolicyRejection."""
     if name not in MODEL_ALLOWED_TOOLS:
         raise PolicyRejection(f"tool {name!r} is not available to the model")
+    if isinstance(args, str):
+        # Some providers emit tool arguments as a JSON string (observed
+        # live with flash-lite, DEC-026): parse strictly, then validate
+        # exactly as if the model had sent an object.
+        try:
+            args = json.loads(args)
+        except ValueError as exc:
+            raise PolicyRejection(
+                f"tool {name!r} arguments must be an object"
+            ) from exc
     if not isinstance(args, dict):
         raise PolicyRejection(f"tool {name!r} arguments must be an object")
     try:

@@ -8,6 +8,7 @@ HTTP — in-process/stdio/cached-tools shortcuts are never used.
 
 import asyncio
 import functools
+import json
 import os
 from typing import Annotated
 
@@ -34,6 +35,8 @@ asks. Rules you must follow:
   max_price_paise, max_eta_minutes) so result sets stay small. Choose a
   single best restaurant and call get_menu once for it; call get_menu
   for another restaurant only if the user asks to compare or change.
+  If a filtered search returns nothing, retry once without the cuisine
+  filter rather than repeating the same search.
 - If the user states any budget or maximum (for example "under 300"),
   pass it to preview_order as max_total_paise (rupees x 100) so the
   preview itself enforces that maximum.
@@ -41,6 +44,16 @@ asks. Rules you must follow:
   for something less spicy"), first view_cart, then use
   set_cart_item_quantity / remove_cart_item for the line change, and
   add_to_cart for any replacement dish.
+- Use the verified user profile supplied with this conversation
+  (diet, allergens, city, default budget, address) as the defaults for
+  every order. Never ask for information already in the profile, and
+  never repeat a search with the same arguments — reuse results you
+  already have in this conversation.
+- If the user explicitly gives a different city, budget, diet,
+  allergen or address for this order, use that stated value for this
+  order only. Afterwards, ask whether to update the default profile
+  setting, and call update_profile_preference only after the user
+  confirms yes in a later message.
 - After preview_order, STOP and present the preview. Ordering is only
   ever completed after the user explicitly approves in the UI; you
   cannot place orders yourself.
@@ -58,6 +71,8 @@ class ModelNotConfigured(RuntimeError):
 
 def _auth_token(ctx) -> str:
     """Per-run MCP auth: the current user's own bearer token from deps."""
+    if not ctx.deps.token:
+        raise RuntimeError("genie deps token missing")
     return ctx.deps.token
 
 
@@ -84,6 +99,20 @@ async def _process_tool_call(ctx, call_tool, name: str, tool_args: dict, *, stat
     except PolicyRejection as exc:
         deps.rejected_calls += 1
         return ToolReturn(return_value={"error": str(exc)})
+    if state is not None:
+        # DEC-026 duplicate guard: identical calls within one turn are
+        # answered from the earlier result instead of re-executing (the
+        # live flash-lite loop burned all 6 tool steps on repeats).
+        fingerprint = name + "|" + json.dumps(validated, sort_keys=True)
+        seen = state.setdefault("tool_fingerprints", set())
+        if fingerprint in seen:
+            deps.rejected_calls += 1
+            return ToolReturn(return_value={
+                "error": "duplicate tool call already made this turn with "
+                         "the same arguments; use the earlier result or "
+                         "change the arguments"
+            })
+        seen.add(fingerprint)
     deps.tools_executed += 1
     if state is not None:
         state["tools_executed"] = state.get("tools_executed", 0) + 1
@@ -113,13 +142,13 @@ def make_toolset(mcp_url: str, tool_timeout_seconds: float, state=None) -> MCPTo
 
 
 def _make_cart_tools(state):
-    """Cart-edit function tools (DEC-020).
+    """Cart/profile function tools (DEC-020 cart edits; DEC-026 profile updates).
 
-    These call our own UI REST cart endpoints over local HTTP with the
-    caller's bearer token — never the commerce services directly. They
-    only adjust lines already in the cart (adding dishes stays on the
-    MCP ``add_to_cart`` tool). Successful edits record themselves in
-    the attempt state under their own names so the DEC-022 fallback
+    These call our own UI REST endpoints over local HTTP with the
+    caller's bearer token — never the commerce services directly. Cart
+    tools only adjust lines already in the cart (adding dishes stays on
+    the MCP ``add_to_cart`` tool). Successful edits record themselves
+    in the attempt state under their own names so the DEC-022 fallback
     gate treats them as mutating executions; failures return an
     ``{"error": ...}`` dict for the model to react to and do not count.
     """
@@ -175,17 +204,62 @@ def _make_cart_tools(state):
         result = await _call_cart_rest(ctx, "DELETE", f"/api/cart/items/{dish_id}")
         return _record_success(ctx, result, "remove_cart_item")
 
-    return [set_cart_item_quantity, remove_cart_item]
+    async def update_profile_preference(
+        ctx: RunContext[GenieDeps],
+        city: str | None = None,
+        diet: str | None = None,
+        allergens: list[str] | None = None,
+        budget_rupees: Annotated[int | None, Field(default=None, gt=0)] = None,
+        address_line: str | None = None,
+    ) -> dict:
+        """Update the user's default profile after they explicitly confirm.
+
+        Only call this after the user said yes to updating a default
+        (for example a new city) in an earlier message. Pass only the
+        fields being changed. For one-off order changes, do not call
+        this — just use the stated value for that order.
+        """
+        body: dict = {}
+        if city is not None:
+            body["city"] = city
+        if diet is not None:
+            body["diet"] = diet
+        if allergens is not None:
+            body["allergens"] = allergens
+        if budget_rupees is not None:
+            body["default_budget_rupees"] = budget_rupees
+        if address_line is not None:
+            body["address_line"] = address_line
+        if not body:
+            return {"error": "no profile fields provided"}
+        result = await _call_cart_rest(ctx, "PATCH", "/api/profile", body)
+        return _record_success(ctx, result, "update_profile_preference")
+
+    return [set_cart_item_quantity, remove_cart_item, update_profile_preference]
 
 
 def build_agent(
-    model, mcp_url: str, tool_timeout_seconds: float, state=None, model_settings=None
+    model,
+    mcp_url: str,
+    tool_timeout_seconds: float,
+    state=None,
+    model_settings=None,
+    profile_context: str | None = None,
 ) -> Agent:
     toolset = make_toolset(mcp_url, tool_timeout_seconds, state=state)
+    instructions = SYSTEM_PROMPT
+    if profile_context:
+        # DEC-026: server-derived verified profile, injected per turn by
+        # the orchestrator from UserContext (never model-supplied).
+        instructions = (
+            f"{SYSTEM_PROMPT}\n\nVerified user profile "
+            f"(use as defaults unless the user explicitly overrides "
+            f"for this order):\n{profile_context}"
+        )
     return Agent(
         model,
         deps_type=GenieDeps,
-        instructions=SYSTEM_PROMPT,
+        instructions=instructions,
         toolsets=[toolset],
         tools=_make_cart_tools(state),
         retries=0,
