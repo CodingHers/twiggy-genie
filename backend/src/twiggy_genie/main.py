@@ -1,10 +1,11 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import text
 
 from twiggy_genie.api.routes.auth import eval_token, login, logout, me, signup
@@ -165,6 +166,67 @@ async def readiness_check():
             content={"status": "not_ready", "database": "unreachable"},
         )
     return {"status": "ready", "database": "ok"}
+
+
+async def _delegate_to_gateway(request: Request) -> Response:
+    """Forward an excluded-prefix GET to the MCP gateway ASGI app.
+
+    The catch-all below is registered before the gateway mount, so
+    /mcp and /.well-known GETs must be delegated explicitly instead of
+    falling through (DEC-024).
+    """
+    from twiggy_genie.mcp.server import mcp_gateway
+
+    start: dict = {}
+    body = bytearray()
+
+    async def _send(message: dict) -> None:
+        if message["type"] == "http.response.start":
+            start.update(message)
+        elif message["type"] == "http.response.body":
+            body.extend(message.get("body", b""))
+
+    await mcp_gateway(request.scope, request.receive, _send)
+    headers = {
+        key.decode("latin-1"): value.decode("latin-1")
+        for key, value in start.get("headers", [])
+    }
+    return Response(
+        content=bytes(body),
+        status_code=start.get("status", 404),
+        headers=headers,
+    )
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def _serve_frontend(full_path: str, request: Request):
+    """Same-origin SPA serving when FRONTEND_DIST_DIR is configured.
+
+    Registered before the gateway mount, so /mcp and /.well-known are
+    delegated explicitly; API/health routes registered earlier keep
+    precedence. With no dist configured this is a plain 404.
+    """
+    if full_path == "mcp" or full_path.startswith(("mcp/", ".well-known/")):
+        return await _delegate_to_gateway(request)
+    if full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="not found")
+    try:
+        dist_raw = get_settings().frontend_dist_dir
+    except Exception:
+        dist_raw = None
+    if not dist_raw:
+        raise HTTPException(status_code=404, detail="not found")
+    dist = Path(dist_raw)
+    index = dist / "index.html"
+    if not index.exists():
+        raise HTTPException(status_code=404, detail="not found")
+    if full_path:
+        candidate = (dist / full_path).resolve()
+        if candidate.is_file() and candidate.is_relative_to(dist.resolve()):
+            return FileResponse(candidate)
+    if "text/html" in request.headers.get("accept", ""):
+        return FileResponse(index)
+    raise HTTPException(status_code=404, detail="not found")
 
 
 # Mounted last, after all FastAPI routes. Gateway delegates /mcp (and

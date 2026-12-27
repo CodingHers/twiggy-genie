@@ -47,9 +47,9 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [ ] Small real-provider live smoke (Phase 7C) — Pending owner keys in backend/.env + exact model IDs verified then
 
 ## Phase 8 — React frontend
-- [ ] Chat/SSE, tool trace, search/menu results, cart panel, profile, preview + explicit consent, high-value ack, tracking/cancel
-- [ ] Browser auth strategy (cookie/CSRF) per Phase 3C; no client-side authoritative calculations
-- [ ] Frontend tests/build
+- [x] Chat/SSE, tool trace, cart panel, profile, preview + explicit consent, high-value ack, tracking/cancel (DEC-024; restaurant/menu results render inside chat via tool traces)
+- [x] Browser auth strategy (cookie/CSRF) per Phase 3C (DEC-019); no client-side authoritative calculations
+- [x] Frontend tests/build — Vitest 4/4, `npm run build` + lint clean, browser DOM check of served page
 
 ## Phase 9 — Evaluation & security hardening
 - [ ] Eval runner: all 40 raw intents (service + MCP + Genie layers reported separately), intent-6 anomaly preserved
@@ -92,8 +92,9 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [x] WU-4: REST cart/order reads + Genie cart-edit wrappers, real
   multi-turn via client history + `view_cart` (DEC-020) — Done +
   verified (143 tests; commit pending its own approval)
-- [ ] WU-5: React frontend (replace Vite template; Vitest install approval;
-  same-origin static serving) — Pending
+- [x] WU-5: React frontend (replace Vite template; Vitest install approval;
+  same-origin static serving) (DEC-024) — Done + verified (backend 150,
+  Vitest 4/4, build/lint clean, browser check). Commit pending approval
 - [ ] WU-6: 40-intent eval runner (3 layers, resumable) + red team — Pending
 - [ ] WU-7: deployment (Docker, hosted DB, deploy env incl.
   `EVAL_TOKEN_ENABLED=true`, live verification) — Pending

@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     browser_session_expiry_hours: int = 168
     browser_cookie_name: str = "twiggy_session"
     cors_allowed_origins: str = "http://localhost:5173"
+    # DEC-024 (WU-5): when set, the built frontend in this directory is
+    # served same-origin (index.html SPA fallback + static assets).
+    # Unset (default) = API-only serving as before.
+    frontend_dist_dir: str | None = None
     mcp_url: str = "http://127.0.0.1:8000/mcp"
     genie_max_tool_steps: int = 6
     genie_tool_timeout_seconds: float = 8.0

@@ -18,7 +18,7 @@ could use from Claude, ChatGPT, Gemini, or any MCP client.
 | Catalogue | ✅ 120 restaurants / 3,000 dishes seeded locally from supplied dataset, original IDs preserved |
 | Order simulator | ✅ Persisted lifecycle PLACED → … → DELIVERED, one step per tick |
 | MCP server (`/mcp`) | ✅ Implemented: exactly 8 tools over authenticated Streamable HTTP, verified with our own Python MCP client (MCP Inspector run still pending) |
-| Genie agent + frontend | 🚧 Genie backend done with fake-model tests (Phase 7B); live-provider smoke and the React frontend are next (frontend is still the Vite template) |
+| Genie agent + frontend | ✅ Genie answers via MCP with fast failover (DEC-021/022, Flash-Lite primary DEC-023); React UI shipped: chat + tool trace, cart, profile, checkout approval, order tracking (DEC-024) |
 | Evaluation | ⏳ 0/40 intents run yet (Phase 9) — see `docs/EVALUATION_REPORT.md` |
 | Deployment | ⏳ Phase 10 (Neon/hosted DB planned; local Postgres for development) |
 
@@ -58,13 +58,20 @@ uv run pytest tests/unit tests/integration -q     # currently 139 passed
 uv run uvicorn twiggy_genie.main:app --reload     # /health, /ready, /api/profile, /api/eval/token
 ```
 
-Frontend (template until Phase 8):
+Frontend (development mode proxies `/api` to the backend on :8000):
 
 ```sh
 cd frontend
 npm install
-npm run dev
+npm run dev        # http://localhost:5173
+npm run build      # production build into frontend/dist
+npm run lint
+npx vitest run     # frontend unit/component tests
 ```
+
+Production serving is same-origin: set `FRONTEND_DIST_DIR` to the built
+`frontend/dist` directory and the backend serves the SPA itself
+(DEC-024); leave it unset for API-only local runs.
 
 Creating a dev database (example used in development):
 
@@ -121,9 +128,9 @@ cd backend && uv run python scripts/validate_dataset.py
   coordinates (`eta_basis`, DEC-017); profiles carry no personal
   coordinates, and no address is ever invented.
 - Cancellation is allowed only in PLACED/ACCEPTED (DEC-009).
-- No frontend product UI yet (Phase 8) — password login, browser
-  sessions, CSRF, and CORS exist as APIs for it to consume. No
-  40-intent evaluation results yet (Phase 9). Not deployed.
+- The unauthenticated `/api/auth/me` probe on page load logs a benign
+  401 in the browser console. No 40-intent evaluation results yet
+  (Phase 9). Not deployed.
 - Eight restaurant descriptions contain prompt injections; they are
   seeded verbatim and treated strictly as untrusted data.
 

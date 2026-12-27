@@ -250,6 +250,13 @@ owner decision — repo still has 0 commits.
   gate). Verified: **143 passed** (104 unit + 39 integration incl. REST
   bearer/cookie/CSRF flows and a fake-model multi-turn quantity edit).
   No migration.
+- WU-5 / Phase 8 (DEC-024): React frontend shipped — auth, streaming
+  chat with tool traces, checkout preview + explicit approval (+>₹2,000
+  ack), cart panel (backend-verbatim totals), profile editor, order
+  list/detail/cancel; dev Vite proxy, production same-origin serving
+  via `FRONTEND_DIST_DIR` with explicit MCP delegation. Verified:
+  backend **150 passed** (incl. 7 serving tests), frontend build+lint
+  clean, Vitest **4/4**, real-browser DOM check of served login page.
 - MCP Inspector independent verification of `/mcp` is still pending
   (own-client HTTP tests are the primary evidence, DEC-014).
 - Neon (deployment DB) is not provisioned; pooled-vs-direct endpoint and
@@ -257,19 +264,17 @@ owner decision — repo still has 0 commits.
 
 ## Not implemented
 
-- React UI (Phase 8). Password signup/login, browser sessions, CSRF, and
-  CORS APIs exist for it to consume (DEC-019); commerce REST reads beyond
-  chat/approve/place remain WU-4/Phase 8 design.
-- React product UI (still the Vite counter template), evaluation harness
-  (0/40 intents run), deployment.
+- Evaluation harness (0/40 intents run — WU-6 next) and deployment
+  (Phase 10: Docker/hosted DB/live verification).
 
 ## Tests
 
 - Unit: 104 passed (incl. DEC-018/021/022 key, hook, thinking tests and
-  DEC-019 password tests). Integration: 39 passed (incl. WU-1 tests, SSE
+  DEC-019 password tests). Integration: 46 passed (incl. WU-1 tests, SSE
   usage, DEC-021/022 gate regressions both ways, DEC-019 browser-auth
-  tests, DEC-020 REST cart/orders + multi-turn wrapper test). Total
-  backend: **143 passed**
+  tests, DEC-020 REST cart/orders + multi-turn wrapper test, 7 DEC-024
+  frontend-serving tests). Total backend: **150 passed**. Frontend:
+  build + lint clean, Vitest **4/4** (SSE parsing, preview gating)
   (`uv run pytest tests/unit tests/integration -q`, 2026-12-27; verified
   after migration 0004 downgrade and re-upgrade). Live smoke (WU-2B +
   WU-2C rerun, not part of the suite): 9/10 then A 3/3 — see
@@ -338,13 +343,13 @@ chat). WU-3 / Phase 3C done (DEC-019): Argon2id signup/login, browser
 sessions + CSRF, CORS; migration 0004 applied locally with
 downgrade/re-upgrade proof (139 tests). WU-4 done (DEC-020): REST
 cart/orders + Genie cart-edit wrappers, verified at 143 tests, awaiting
-commit approval. Next proposed work unit: **WU-5 / Phase 8** — React
-frontend replacing the Vite template: signup/login, chat + SSE with
-visible tool trace, cart panel (quantity/remove/clear via DEC-020
-REST), profile editor, checkout preview + explicit approval (+ >₹2,000
-second acknowledgement), order tracking/cancel, error/empty states.
-Vitest install and same-origin static serving need their own
-approvals inside that unit's proposal.
+commit approval. Next proposed work unit: **WU-6 / Phase 9** — 40-intent evaluation
+runner (service + MCP + Genie layers reported separately, resumable,
+intent-6 anomaly preserved) plus red-team suite (8 injection records,
+allergen/budget traps, replay, spoofing, cross-user probing), then
+`EVALUATION_REPORT.md` finalised from observed results only. Live
+Genie-layer runs use the DEC-023 Flash-Lite primary within free-tier
+quotas (schedule across days if RPD binds).
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

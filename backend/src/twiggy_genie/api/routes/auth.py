@@ -96,7 +96,9 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _set_session_cookie(response: Response, settings: Settings, raw_session: str) -> None:
+def _set_session_cookie(
+    response: Response, settings: Settings, raw_session: str, csrf_token: str | None = None
+) -> None:
     response.set_cookie(
         key=settings.browser_cookie_name,
         value=raw_session,
@@ -106,6 +108,18 @@ def _set_session_cookie(response: Response, settings: Settings, raw_session: str
         secure=settings.app_env != "development",
         samesite="lax",
     )
+    if csrf_token is not None:
+        # DEC-024: JS-readable copy so the SPA can recover the CSRF token
+        # after a page reload (the token itself is only a hash at rest).
+        response.set_cookie(
+            key="twiggy_csrf",
+            value=csrf_token,
+            max_age=settings.browser_session_expiry_hours * 3600,
+            path="/",
+            httponly=False,
+            secure=settings.app_env != "development",
+            samesite="lax",
+        )
 
 
 def _profile_response(profile: UserProfile, *, email: str | None, csrf_token: str | None) -> ProfileResponse:
@@ -163,7 +177,7 @@ async def signup(
             raise HTTPException(
                 status_code=409, detail="email already registered"
             ) from exc
-    _set_session_cookie(response, settings, raw_session)
+    _set_session_cookie(response, settings, raw_session, csrf_token)
     return _profile_response(profile, email=payload.email, csrf_token=csrf_token)
 
 
@@ -201,7 +215,7 @@ async def login(
             session, user.id, expiry_hours=settings.browser_session_expiry_hours
         )
         await session.commit()
-    _set_session_cookie(response, settings, raw_session)
+    _set_session_cookie(response, settings, raw_session, csrf_token)
     return _profile_response(profile, email=user.email, csrf_token=csrf_token)
 
 
@@ -221,6 +235,7 @@ async def logout(
                 await revoke_session(session, row)
                 await session.commit()
     response.delete_cookie(key=settings.browser_cookie_name, path="/")
+    response.delete_cookie(key="twiggy_csrf", path="/")
     return {"ok": True}
 
 
