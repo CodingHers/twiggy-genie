@@ -23,3 +23,6 @@ frontend/dist/
 
 # Logs
 *.log
+
+# Eval runner raw results (summaries land in docs/EVALUATION_REPORT.md)
+backend/eval_results/

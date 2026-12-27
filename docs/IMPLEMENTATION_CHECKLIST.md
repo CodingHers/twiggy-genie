@@ -52,9 +52,9 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [x] Frontend tests/build — Vitest 4/4, `npm run build` + lint clean, browser DOM check of served page
 
 ## Phase 9 — Evaluation & security hardening
-- [ ] Eval runner: all 40 raw intents (service + MCP + Genie layers reported separately), intent-6 anomaly preserved
-- [ ] Red-team suite: 8 injection records, allergen/budget traps, replay, spoofing, cross-user probing
-- [ ] `EVALUATION_REPORT.md` + `SECURITY.md` finalised from observed results only
+- [x] Eval runner: all 40 raw intents (service + MCP + Genie layers reported separately), intent-6 anomaly preserved (DEC-028)
+- [x] Red-team suite: 8 injection records, allergen/budget traps, replay, spoofing, cross-user probing — 8/8 pass
+- [x] `EVALUATION_REPORT.md` + `SECURITY.md` finalised from observed results only
 
 ## Phase 10 — Deployment & submission
 - [ ] Neon (or verified hosted Postgres) + app hosting chosen by verified SSE/MCP support; separate `APPROVE DEPLOY`
@@ -95,7 +95,9 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [x] WU-5: React frontend (replace Vite template; Vitest install approval;
   same-origin static serving) (DEC-024) — Done + verified (backend 150,
   Vitest 4/4, build/lint clean, browser check). Commit pending approval
-- [ ] WU-6: 40-intent eval runner (3 layers, resumable) + red team — Pending
+- [x] WU-6: 40-intent eval runner (3 layers, resumable) + red team
+  (DEC-028) — Done: service 57✓/0✗, MCP 49✓/0✗, Genie 22✓/10✗/43
+  blocked, red team 8/8. Commit pending its own approval
 - [ ] WU-7: deployment (Docker, hosted DB, deploy env incl.
   `EVAL_TOKEN_ENABLED=true`, live verification) — Pending
 

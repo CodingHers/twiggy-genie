@@ -423,6 +423,8 @@ def test_no_fallback_after_tool_execution():
                 "fallback model ran after a tool already executed"
             )
             assert events[-1]["event"] == "error"
+            # DEC-027: mutating-then-failed turns surface as recoverable.
+            assert events[-1]["data"]["code"] == "provider_error_recoverable"
         finally:
             server.should_exit = True
             await task

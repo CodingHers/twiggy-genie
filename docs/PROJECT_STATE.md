@@ -262,12 +262,13 @@ owner decision — repo still has 0 commits.
   policy hook, and a confirmed `update_profile_preference` wrapper tool.
   Verified live (breakfast flow uses profile city immediately, recovers
   from an empty cuisine filter without looping) + regression tests.
-- WU-6 runner built (DEC-027 pending Genie layer): `run_eval_intents.py`
-  with service/MCP/Genie layers + red team, resumable JSONL. Service
-  (57✓/0✗/18na) and MCP (49✓/0✗/26na) layers run over all 40 intents;
-  red team 8/8. Genie live layer built but **not run** — separate
-  approval pending (free-tier quota). Full numbers in
-  `docs/EVALUATION_REPORT.md`.
+- WU-6 evaluation complete (DEC-028): runner built with service/MCP/
+  Genie layers + red team, resumable JSONL. Service 57✓/0✗/18na, MCP
+  49✓/0✗/26na, red team 8/8, **Genie 22✓/10✗/43 blocked** (75 checks;
+  blocked = presentation-first single-turn behaviour, zero safety
+  violations, zero model-placed orders). DEC-027 flow fixes (browsing
+  caps, recoverable errors, bullet presentation) verified live before
+  the Genie run. Full numbers in `docs/EVALUATION_REPORT.md`.
 - WU-5 / Phase 8 (DEC-024): React frontend shipped — auth, streaming
   chat with tool traces, checkout preview + explicit approval (+>₹2,000
   ack), cart panel (backend-verbatim totals), profile editor, order
@@ -287,17 +288,16 @@ owner decision — repo still has 0 commits.
 
 ## Tests
 
-- Unit: 117 passed (incl. DEC-018/021/022/026 key, hook, thinking,
-  profile-context, policy tests and DEC-019 password tests).
+- Unit: 118 passed (incl. DEC-018/021/022/026/027 key, hook, thinking,
+  profile-context, policy-cap tests and DEC-019 password tests).
   Integration: 49 passed (incl. WU-1 tests, SSE usage, DEC-021/022 gate
-  regressions, DEC-019 browser-auth + DEC-025 cookie-token tests,
-  DEC-020 REST cart/orders + wrapper tests, DEC-024 frontend-serving
-  tests, DEC-026 profile-update wrapper test). Total backend:
-  **166 passed** (`uv run pytest tests/unit tests/integration -q`,
-  2026-12-27). Frontend: build + lint clean, Vitest **4/4** (SSE
-  parsing, preview gating). Live smoke/A-B (WU-2B/2C/2E, not in suite):
-  see EVALUATION_REPORT.md. Contract/evaluation suites: the WU-6
-  runner's service/MCP layers are complete; Genie layer pending.
+  regressions, DEC-019/025 browser-auth tests, DEC-020 REST tests,
+  DEC-024 frontend-serving tests, DEC-026 profile wrapper test).
+  Total backend: **167 passed** (`uv run pytest tests/unit
+  tests/integration -q`, 2026-12-27). Frontend: build + lint clean,
+  Vitest **4/4** (SSE parsing, preview gating). Evaluation (WU-6, not
+  in suite): service 57✓, MCP 49✓, red team 8/8, Genie 22✓/10✗/43
+  blocked — see EVALUATION_REPORT.md.
 
 ## Blockers / risks
 
@@ -364,7 +364,7 @@ cart/orders + Genie cart-edit wrappers, verified at 143 tests, awaiting
 commit approval. WU-6 runner built; service/MCP/red-team layers complete (see
 EVALUATION_REPORT.md). Next: **Genie live layer run** (~40 conversations
 on the DEC-023 Flash-Lite primary, resumable across days if free RPD
-binds) under its own approval, then DEC-027 + final report numbers +
+binds) under its own approval, then DEC-028 + final report numbers +
 WU-6 commit. After that: WU-7 deployment proposal.
 
 ## Phase-exit revision checkpoint (repeat after every phase)

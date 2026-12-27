@@ -310,6 +310,14 @@ async def stream_turn(
             code = "provider_error"
             if type(exc).__name__ == "UsageLimitExceeded":
                 code = "tool_step_limit"
+            elif set(tool_names) & {"add_to_cart", "cancel_order",
+                                     "set_cart_item_quantity",
+                                     "remove_cart_item",
+                                     "update_profile_preference"}:
+                # DEC-027: provider died after a mutating step; fallback
+                # is correctly blocked, but the turn is recoverable by
+                # continuing in the next message (cart state persisted).
+                code = "provider_error_recoverable"
             yield {"event": "error", "data": {"code": code,
                                               "message": "model provider error",
                                               "usage": final_usage}}

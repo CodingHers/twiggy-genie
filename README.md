@@ -19,12 +19,12 @@ could use from Claude, ChatGPT, Gemini, or any MCP client.
 | Order simulator | ✅ Persisted lifecycle PLACED → … → DELIVERED, one step per tick |
 | MCP server (`/mcp`) | ✅ Implemented: exactly 8 tools over authenticated Streamable HTTP, verified with our own Python MCP client (MCP Inspector run still pending) |
 | Genie agent + frontend | ✅ Genie answers via MCP with fast failover (DEC-021/022, Flash-Lite primary DEC-023); React UI shipped: chat + tool trace, cart, profile, checkout approval, order tracking (DEC-024) |
-| Evaluation | ⏳ 0/40 intents run yet (Phase 9) — see `docs/EVALUATION_REPORT.md` |
+| Evaluation | ✅ All 40 intents run in 3 layers + red team (service 57✓/0✗, MCP 49✓/0✗, Genie 22✓/10✗/43 blocked, red team 8/8) — see `docs/EVALUATION_REPORT.md` |
 | Deployment | ⏳ Phase 10 (Neon/hosted DB planned; local Postgres for development) |
 
-Tests: `139 passed` (unit + integration) after WU-3 (password auth,
-browser sessions, CSRF, CORS — DEC-019; earlier: DEC-017 guardrails,
-DEC-021/022 failover, DEC-023 model A/B).
+Tests: `167 passed` (unit + integration) after WU-6 (evaluation runner
+plus DEC-026/027 chat-flow fixes; earlier: DEC-017 guardrails,
+DEC-019 password auth, DEC-021/022 failover, DEC-023 model A/B).
 Latest commit: `4c09af3`. See `docs/PROJECT_STATE.md` for the
 evidence-backed state and `docs/IMPLEMENTATION_CHECKLIST.md` for the
 phase plan.
@@ -54,7 +54,7 @@ cd backend
 uv sync
 uv run alembic upgrade head                       # migrations 0001-0004
 uv run python scripts/seed_catalogue.py --apply   # APPROVE SEED decision required in this project
-uv run pytest tests/unit tests/integration -q     # currently 139 passed
+uv run pytest tests/unit tests/integration -q     # currently 167 passed
 uv run uvicorn twiggy_genie.main:app --reload     # /health, /ready, /api/profile, /api/eval/token
 ```
 

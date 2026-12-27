@@ -244,7 +244,24 @@ def test_cookie_chat_uses_issued_internal_token(monkeypatch):
     assert asyncio.run(_check_revoked()) is None
 
 
-def test_cookie_place_requires_csrf_and_uses_issued_token():
+async def _start_ephemeral_server():
+    import uvicorn
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve())
+    for _ in range(200):
+        if server.started:
+            break
+        await asyncio.sleep(0.05)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    return server, task, port
+
+
+def test_cookie_place_requires_csrf_and_uses_issued_token(monkeypatch):
+    # Signup via TestClient (sync), then place calls via raw HTTP
+    # against a self-contained ephemeral server (never port 8000):
+    # place_route connects to settings.mcp_url over real HTTP.
     email = _email()
     with TestClient(app) as client:
         signup = client.post(
@@ -256,21 +273,42 @@ def test_cookie_place_requires_csrf_and_uses_issued_token():
         )
         assert signup.status_code == 201, signup.text
         csrf = signup.json()["csrf_token"]
-
-        blocked = client.post(
-            "/api/checkout/place", json={"confirmation_id": "forged"}
+        cookie_header = next(
+            part.split(";")[0]
+            for part in signup.headers.get_list("set-cookie")
+            if part.startswith("twiggy_session=")
         )
-        assert blocked.status_code == 403
 
-        # With CSRF the issued internal token reaches MCP: the failure
-        # is the forged confirmation itself, not header/token plumbing.
-        placed = client.post(
-            "/api/checkout/place",
-            json={"confirmation_id": "forged"},
-            headers={"X-CSRF-Token": csrf},
-        )
-        assert placed.status_code == 422, placed.text
-        assert "confirmation" in placed.json()["detail"].lower()
+    async def _run():
+        import httpx2
+
+        server, task, port = await _start_ephemeral_server()
+        monkeypatch.setenv("MCP_URL", f"http://127.0.0.1:{port}/mcp")
+        get_settings.cache_clear()
+        try:
+            async with httpx2.AsyncClient(
+                base_url=f"http://127.0.0.1:{port}",
+                timeout=httpx2.Timeout(30.0),
+            ) as http:
+                blocked = await http.post(
+                    "/api/checkout/place",
+                    json={"confirmation_id": "forged"},
+                    headers={"Cookie": cookie_header},
+                )
+                assert blocked.status_code == 403
+                placed = await http.post(
+                    "/api/checkout/place",
+                    json={"confirmation_id": "forged"},
+                    headers={"Cookie": cookie_header, "X-CSRF-Token": csrf},
+                )
+                assert placed.status_code == 422, placed.text
+                assert "confirmation" in placed.json()["detail"].lower()
+        finally:
+            server.should_exit = True
+            await task
+            get_settings.cache_clear()
+
+    asyncio.run(_run())
 
 
 def test_cors_preflight_allows_dev_origin():

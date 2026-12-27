@@ -71,6 +71,27 @@ def test_hook_blocks_duplicate_calls_within_a_turn():
     assert state["tools_executed"] == 1
 
 
+def test_hook_caps_browsing_tools_per_turn():
+    ctx, deps = _ctx()
+    state = {"tools_executed": 0, "tool_names": []}
+    calls: list[str] = []
+
+    async def counting_call(name, args):
+        calls.append(name)
+        return "ok"
+
+    for city in ("Pune", "Mumbai"):
+        result = asyncio.run(_process_tool_call(
+            ctx, counting_call, "search_restaurants", {"city": city}, state=state
+        ))
+        assert result == "ok"
+    third = asyncio.run(_process_tool_call(
+        ctx, counting_call, "search_restaurants", {"city": "Delhi"}, state=state
+    ))
+    assert "already called 2 times" in third.return_value["error"]
+    assert calls == ["search_restaurants", "search_restaurants"]
+
+
 def test_hook_captures_preview():
     ctx, deps = _ctx()
     result = asyncio.run(

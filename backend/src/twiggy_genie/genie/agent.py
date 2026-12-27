@@ -48,7 +48,12 @@ asks. Rules you must follow:
   (diet, allergens, city, default budget, address) as the defaults for
   every order. Never ask for information already in the profile, and
   never repeat a search with the same arguments — reuse results you
-  already have in this conversation.
+  already have in this conversation. Call search_restaurants at most
+  twice and get_menu at most twice per turn; on follow-up turns reuse
+  the restaurant/dish names from your earlier messages instead of
+  searching again. Present options as a short bullet list
+  (dish name — price), not markdown tables, and name the restaurant
+  and dish exactly as returned.
 - If the user explicitly gives a different city, budget, diet,
   allergen or address for this order, use that stated value for this
   order only. Afterwards, ask whether to update the default profile
@@ -99,6 +104,21 @@ async def _process_tool_call(ctx, call_tool, name: str, tool_args: dict, *, stat
     except PolicyRejection as exc:
         deps.rejected_calls += 1
         return ToolReturn(return_value={"error": str(exc)})
+    if state is not None:
+        # DEC-027 per-turn caps for browsing tools: repeated searches and
+        # menu browsing burn the 6-step budget (observed live: 4 searches
+        # in one turn). Excess calls are refused with guidance instead of
+        # executing; earlier results remain available to the model.
+        caps = {"search_restaurants": 2, "get_menu": 2}
+        if name in caps:
+            used = state.get("tool_names", []).count(name)
+            if used >= caps[name]:
+                deps.rejected_calls += 1
+                return ToolReturn(return_value={
+                    "error": f"{name} already called {used} times this turn; "
+                             "proceed with the best result so far or ask a "
+                             "clarifying question"
+                })
     if state is not None:
         # DEC-026 duplicate guard: identical calls within one turn are
         # answered from the earlier result instead of re-executing (the
