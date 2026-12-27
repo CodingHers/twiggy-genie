@@ -286,25 +286,28 @@ owner decision — repo still has 0 commits.
   clean, Vitest **4/4**, real-browser DOM check of served login page.
 - MCP Inspector independent verification of `/mcp` is still pending
   (own-client HTTP tests are the primary evidence, DEC-014).
-- Neon (deployment DB) is not provisioned; pooled-vs-direct endpoint and
-  SSL requirements are unverified until the deployment phase.
+- Deployed live at https://twiggy-genie-lucu.onrender.com (Render free web
+  + Neon free Postgres). Verified 2026-12-27: `GET /health` 200
+  `{"status":"ok"}`, `GET /ready` 200 `{"status":"ready","database":"ok"}`.
+  Local Postgres.app remains the development database.
 
 ## Not implemented
 
-- Deployment (Phase 10: Docker/hosted DB/live verification) — the only
-  remaining core phase. Evaluation is complete (DEC-028/029).
+- Round-2 Genie evaluation re-run resume (numbers pending; round-1 done,
+  DEC-030). Evaluation core is complete (DEC-028/029).
 
 ## Tests
 
-- Unit: 123 passed (incl. DEC-018/021/022/026/027 key, hook, thinking,
+- Unit: 131 passed (incl. DEC-018/021/022/026/027 key, hook, thinking,
   profile-context, policy-cap tests, DEC-019 password tests, WU-8
-  wording tests, WU-9 hook-tracking/cap/guard unit tests).
-  Integration: 57 passed (incl. WU-1 tests, SSE usage, DEC-021/022 gate
+  wording tests, WU-9 hook-tracking/cap/guard unit tests, picker
+  ETA/match tests, DEC-031 time/weather helper tests).
+  Integration: 60 passed (incl. WU-1 tests, SSE usage, DEC-021/022 gate
   regressions, DEC-019/025 browser-auth tests, DEC-020 REST tests,
   DEC-024 frontend-serving tests, DEC-026 profile wrapper test, WU-8
   MCP variation tests, WU-9 guard integration tests).
-  Total backend: **180 passed** (`uv run pytest tests/unit
-  tests/integration -q`, 2026-12-27). Frontend: build + lint clean,
+  Total backend: **191 passed** (`uv run pytest tests/unit
+  tests/integration -q`, re-verified 2026-12-27). Frontend: build + lint clean,
   Vitest **4/4** (SSE parsing, preview gating). Evaluation (WU-6, not
   in suite): service 57✓, MCP 49✓, red team 8/8, Genie 22✓/10✗/43
   blocked — see EVALUATION_REPORT.md. WU-8 addendum (DEC-029): hidden-
@@ -322,13 +325,11 @@ owner decision — repo still has 0 commits.
   fallback); live behaviour + exact model IDs unverified until 7C smoke
   with owner-provided keys in backend/.env (prompt owner then).
 - Local dev PostgreSQL is configured and migration-verified
-  (Postgres.app 19, `twiggy_genie_dev`); Neon is deferred to deployment.
-  `ARRAY` columns require PostgreSQL (SQLite cannot be used for those
-  models).
-- Repo has 4 commits pushed to public `CodingHers/twiggy-genie`
-  (latest `4c09af3`); WU-1 changes are uncommitted pending its own
-  `APPROVE COMMIT`. Deployment requirements are unmet. MCP Inspector
-  pending.
+  (Postgres.app 19, `twiggy_genie_dev`); production uses Neon (deployed,
+  see above). `ARRAY` columns require PostgreSQL (SQLite cannot be used
+  for those models).
+- Deployed live on Render + Neon (verified /health + /ready). Pending:
+  MCP Inspector independent check; round-2 Genie re-run resume.
 - Stray duplicate file `backend/src/twiggy_genie/db/models/Untitled`
   (byte-identical to `dish.py`) still present — removal needs its own patch.
 

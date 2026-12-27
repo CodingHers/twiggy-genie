@@ -20,15 +20,17 @@ could use from Claude, ChatGPT, Gemini, or any MCP client.
 | MCP server (`/mcp`) | ✅ Implemented: exactly 8 tools over authenticated Streamable HTTP, verified with our own Python MCP client (MCP Inspector run still pending) |
 | Genie agent + frontend | ✅ Genie answers via MCP with fast failover (DEC-021/022, Flash-Lite primary DEC-023); React UI shipped: chat + tool trace, cart, profile, checkout approval, order tracking (DEC-024) |
 | Evaluation | ✅ All 40 intents run in 3 layers + red team (service 57✓/0✗, MCP 49✓/0✗, Genie 22✓/10✗/43 blocked, red team 8/8) — see `docs/EVALUATION_REPORT.md` |
-| Deployment | ⏳ Phase 10 (Neon/hosted DB planned; local Postgres for development) |
+| Bonus | ✅ Hinglish understanding, time-of-day + weather-aware suggestions, voice input (mic button, transcript-to-composer) — DEC-031 |
+| Deployment | ✅ Live at https://twiggy-genie-lucu.onrender.com (Render free + Neon free Postgres; `/health` + `/ready` verified 2026-12-27; local Postgres for development) |
 
-Tests: `180 passed` (unit + integration) after WU-9 (Genie deterministic
-guards + DEC-030; earlier: WU-8 contract variations DEC-029, WU-6
-evaluation runner, DEC-026/027 chat-flow fixes, DEC-017 guardrails,
-DEC-019 password auth, DEC-021/022 failover, DEC-023 model A/B).
+Tests: `191 passed` (131 unit + 60 integration) after DEC-031 bonus features
+(earlier: WU-9 Genie deterministic guards DEC-030, WU-8 contract
+variations DEC-029, WU-6 evaluation runner, DEC-026/027 chat-flow
+fixes, DEC-017 guardrails, DEC-019 password auth, DEC-021/022 failover,
+DEC-023 model A/B). Live at https://twiggy-genie-lucu.onrender.com (Render free + Neon free).
 Docker image verified locally (build + migrate + seed + MCP smoke).
-Latest commit: `b9e1951` (WU-8/WU-9/Phase-10-prep changes pending their
-own commit). See `docs/PROJECT_STATE.md` for the evidence-backed state
+Latest work: DEC-031 bonus features + WU-9 round-2 Genie guards.
+See `docs/PROJECT_STATE.md` for the evidence-backed state
 and `docs/IMPLEMENTATION_CHECKLIST.md` for the phase plan.
 
 ## Architecture in one paragraph
