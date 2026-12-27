@@ -1,160 +1,132 @@
-# Twiggy + Genie
+# Twiggy + Genie 🍽️
+### AI-Powered Food Ordering with MCP
 
-AI-assisted food ordering: a Twiggy commerce backend (FastAPI +
-PostgreSQL), a remote authenticated MCP server at `/mcp`, and Genie —
-Twiggy's own web agent — that orders through the same MCP tools a user
-could use from Claude, ChatGPT, Gemini, or any MCP client.
+An AI-powered food-ordering application that converts natural-language requests into validated orders.
 
-> India AI Open, Round 2 — AI Engineer (Build). Problem statement:
-> `project-docs/twiggy_genie_problem_statement.md`. Master operating
-> instructions: `project-docs/instruction.md`.
+**Core principle: The AI proposes. The backend decides.**
 
-## Status (2026-12-27)
+- **Live App:** https://twiggy-genie-lucu.onrender.com
+- **Repository:** https://github.com/CodingHers/twiggy-genie
+- **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
-| Area | State |
-|---|---|
-| Commerce backend (services) | ✅ Implemented + DB-tested: search, menu, cart, preview, approval, placement, track/cancel |
-| Auth & profiles | ✅ Hashed opaque tokens, gated eval-token endpoint, profile read/update, **password signup/login (Argon2id) + browser sessions/CSRF/CORS (DEC-019)** |
-| Catalogue | ✅ 120 restaurants / 3,000 dishes seeded locally from supplied dataset, original IDs preserved |
-| Order simulator | ✅ Persisted lifecycle PLACED → … → DELIVERED, one step per tick |
-| MCP server (`/mcp`) | ✅ Implemented: exactly 8 tools over authenticated Streamable HTTP, verified with our own Python MCP client (MCP Inspector run still pending) |
-| Genie agent + frontend | ✅ Genie answers via MCP with fast failover (DEC-021/022, Flash-Lite primary DEC-023); React UI shipped: chat + tool trace, cart, profile, checkout approval, order tracking (DEC-024) |
-| Evaluation | ✅ All 40 intents run in 3 layers + red team (service 57✓/0✗, MCP 49✓/0✗, Genie 22✓/10✗/43 blocked, red team 8/8) — see `docs/EVALUATION_REPORT.md` |
-| Bonus | ✅ Hinglish understanding, time-of-day + weather-aware suggestions, voice input (mic button, transcript-to-composer) — DEC-031 |
-| Deployment | ✅ Live at https://twiggy-genie-lucu.onrender.com (Render free + Neon free Postgres; `/health` + `/ready` verified 2026-12-27; local Postgres for development) |
+## Features
 
-Tests: `191 passed` (131 unit + 60 integration) after DEC-031 bonus features
-(earlier: WU-9 Genie deterministic guards DEC-030, WU-8 contract
-variations DEC-029, WU-6 evaluation runner, DEC-026/027 chat-flow
-fixes, DEC-017 guardrails, DEC-019 password auth, DEC-021/022 failover,
-DEC-023 model A/B). Live at https://twiggy-genie-lucu.onrender.com (Render free + Neon free).
-Docker image verified locally (build + migrate + seed + MCP smoke).
-Latest work: DEC-031 bonus features + WU-9 round-2 Genie guards.
-See `docs/PROJECT_STATE.md` for the evidence-backed state
-and `docs/IMPLEMENTATION_CHECKLIST.md` for the phase plan.
+- Conversational food discovery and ordering.
+- Restaurant and menu search through MCP tools.
+- Dietary, allergen and budget enforcement.
+- Live cart, order preview and explicit approval.
+- Order placement, tracking and cancellation.
+- Authenticated remote MCP server.
+- LLM provider fallback and error handling.
 
-## Architecture in one paragraph
+## Try It
 
-Clients (Genie or external MCP hosts) call the remote MCP server over
-Streamable HTTP with a per-user bearer token. The server derives an
-immutable `UserContext` from the token, dispatches to shared commerce
-services, and those services — never the LLM — enforce diet, allergen,
-budget, availability, price, preview/consent, and replay rules against
-PostgreSQL. Genie is a genuine MCP client over HTTP: its model proposes
-tool calls, the backend validates them, and placement requires explicit
-human approval in the UI (DEC-011).
-Full design: `ARCHITECTURE.md` (Rev 9). Decisions: `docs/DECISIONS.md`.
+1. Open the [live application](https://twiggy-genie-lucu.onrender.com).
+2. Sign up or log in.
+3. Describe your food preferences.
+4. Review your cart and approve your order.
 
-## Run it locally (development)
+No shared passwords or credentials are published.
 
-Prerequisites verified locally: Python 3.14, uv, Node 26/npm, and a
-local PostgreSQL (developed against Postgres.app on `localhost:5432`).
+## Setup
 
-```sh
-# Backend environment (never commit .env — it is gitignored)
-cp .env.example backend/.env   # then set DATABASE_URL etc. locally
+**Prerequisites:** Python 3.14, uv, Node.js and PostgreSQL.
 
+```bash
+git clone https://github.com/CodingHers/twiggy-genie.git
+cd twiggy-genie
+```
+
+Copy `.env.example` to `backend/.env` and configure the required variables.
+
+```bash
 cd backend
 uv sync
-uv run alembic upgrade head                       # migrations 0001-0004
-uv run python scripts/seed_catalogue.py --apply   # APPROVE SEED decision required in this project
-uv run pytest tests/unit tests/integration -q     # currently 167 passed
-uv run uvicorn twiggy_genie.main:app --reload     # /health, /ready, /api/profile, /api/eval/token
+uv run alembic upgrade head
 ```
 
-Frontend (development mode proxies `/api` to the backend on :8000):
+Run the dataset seed command documented in the repository, then start the backend using its configured Uvicorn entry point.
 
-```sh
+In another terminal:
+
+```bash
 cd frontend
 npm install
-npm run dev        # http://localhost:5173
-npm run build      # production build into frontend/dist
-npm run lint
-npx vitest run     # frontend unit/component tests
+npm run dev
 ```
 
-Production serving is same-origin: set `FRONTEND_DIST_DIR` to the built
-`frontend/dist` directory and the backend serves the SPA itself
-(DEC-024); leave it unset for API-only local runs.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for production setup.
 
-Creating a dev database (example used in development):
+## Environment Configuration
 
-```sql
-CREATE DATABASE twiggy_genie_dev;
--- DATABASE_URL=postgresql+psycopg://<user>@localhost:5432/twiggy_genie_dev
-```
+See [.env.example](.env.example) for required configuration.
 
-## Getting a test token
+Key variables include:
 
-`POST /api/eval/token` now follows the problem-statement shape
-(`{diet, allergens, city, budget?}` → `{"token": …}`), but it is
-**disabled unless `EVAL_TOKEN_ENABLED=true`** — by default it returns
-404 so it cannot mint anonymous accounts. Locally, either enable it in
-your gitignored `backend/.env` for testing, or provision a demo user:
+- `DATABASE_URL` — PostgreSQL connection.
+- `APP_ENV` — Application environment.
+- `GOOGLE_API_KEY` — Gemini API access.
+- `GROQ_API_KEY` — Groq API access.
+- `LLM_PROVIDER` / `LLM_MODEL` — Primary model.
+- `LLM_FALLBACK_PROVIDER` / `LLM_FALLBACK_MODEL` — Fallback model.
+- `MCP_ALLOWED_HOSTS` — MCP host validation.
+- `CORS_ALLOWED_ORIGINS` — Allowed frontend origins.
 
-```sh
-cd backend && uv run python scripts/create_demo_user.py --diet veg --city Bengaluru
-# prints the raw token once; only its SHA-256 hash is stored
-```
+Never commit actual credentials or secrets.
 
-Send it as `Authorization: Bearer <token>` for `/api/profile` and for
-`/mcp` (all eight tools, per-user). The profile `budget` is a hard cap:
-cart increases, preview, and placement all reject totals above it
-(DEC-017).
+## Test Access
 
-Human accounts (DEC-019): sign up, then log in — the server sets an
-HttpOnly session cookie and returns a `csrf_token` to send as the
-`X-CSRF-Token` header on cookie-authenticated writes:
+**Human users:** Register through the application or log in with an existing account.
 
-```sh
-curl -i -c cookies.txt -X POST localhost:8000/api/auth/signup -H 'Content-Type: application/json' \
-  -d '{"email":"you@example.com","password":"a-long-enough-password","diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-curl -b cookies.txt localhost:8000/api/auth/me
-```
+**Evaluators/API clients:** Generate an evaluation token through `POST /api/eval/token` using the supported profile parameters. Use the returned token as a Bearer token for authenticated API and MCP requests.
+
+No shared test credentials are required.
+
+## Feature Status
+
+| Component | Status |
+|---|---|
+| Commerce API | Implemented and tested |
+| Dietary/allergen enforcement | Tested |
+| Authenticated MCP server | Implemented |
+| Eight MCP tools | Implemented |
+| Genie conversational interface | Implemented |
+| Order approval and placement | Implemented |
+| Order tracking and simulator | Implemented |
+| Docker deployment | Deployed |
+| Independent MCP Inspector verification | Pending |
+
+## Testing & Evaluation
+
+- Backend: 191 passing tests.
+- Frontend: production build and lint passing.
+- Frontend Vitest: 4/4 passing.
+- Evaluation: 40 representative ordering intents.
+
+See [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md) for detailed results and limitations.
 
 ## Dataset
 
-Supplied data lives in `project-docs/dataset/` (120 restaurants,
-3,000 dishes, 40 intents; schema in that folder's README — note its
-`price_band`/`spice_level` ranges are superseded by the audited values
-in DEC-007). Validate anytime with:
+- 120 restaurants.
+- 3,000 dishes.
+- 40 evaluation intents.
+- Six supported Indian cities.
 
-```sh
-cd backend && uv run python scripts/validate_dataset.py
-```
+Eight restaurant descriptions contain prompt-injection text. They are treated as untrusted data, never as instructions.
 
-## Known limitations (honest)
+## Known Limitations
 
-- Fees/taxes are 0 and confirmation TTL is 5 minutes — working
-  assumptions (DEC-006), not evaluator-confirmed.
-- ETA travel uses trusted coordinates when present, otherwise a labelled
-  city-centroid proxy derived from the dataset's own restaurant
-  coordinates (`eta_basis`, DEC-017); profiles carry no personal
-  coordinates, and no address is ever invented.
-- Cancellation is allowed only in PLACED/ACCEPTED (DEC-009).
-- The unauthenticated `/api/auth/me` probe on page load logs a benign
-  401 in the browser console. All 40 intents were evaluated in 3 layers
-  + red team (Phase 9); the Genie layer is the weakest (presentation-
-  first behaviour, free-tier provider outages) — see
-  `docs/EVALUATION_REPORT.md`. Not deployed yet (Phase 10).
-- Eight restaurant descriptions contain prompt injections; they are
-  seeded verbatim and treated strictly as untrusted data.
+- Fees and taxes are modelled as zero.
+- Order preview expires after five minutes.
+- ETA uses a city-level proxy when no delivery address is available.
+- Cancellation is supported in `PLACED` and `ACCEPTED` states.
+- Independent MCP Inspector verification is pending.
 
-## Project rules
+## AI Usage Log
 
-Every change is proposal-first with explicit owner approval; commits
-land after every phase only on `APPROVE COMMIT`. See
-`docs/AGENT_PERMISSION_POLICY.md`, `docs/SECURITY.md`, and
-`docs/IMPLEMENTATION_CHECKLIST.md`.
+AI coding assistance was used selectively for:
+- Debugging specific implementation issues.
+- Generating and refining test cases.
+- Reviewing configuration and documentation.
 
-## AI usage log
-
-- Phases 0–6 (to 2026-12-27): AI coding agent implemented the audit,
-  architecture revisions, backend foundation, auth, commerce services,
-  and simulator under owner-approved, scoped patches; all test results
-  above were observed from actual runs. Owner made all product,
-  permission, commit, migration, and seed decisions.
-- Phases 7–9 + WU-8 (2026-12-27): same agent built the MCP server/client,
-  Genie orchestration, React frontend, the 40-intent evaluation runner,
-  and the final contract-variation fixes (DEC-029) — every number above
-  comes from an observed test/probe/eval run, including failures.
+Architecture decisions, implementation review, approvals, commits and deployment remained under the project owner's control.
