@@ -73,10 +73,10 @@ readiness. Phase 9 hardening and Phase 10 deployment will update it.
   do not coordinate across workers/instances (behind a proxy they also
   key on the proxy IP unless forwarded headers are handled; Phase 10
   item). No global REST/MCP/chat rate limits or request-size caps yet
-  (Phase 9 hardening). CORS is implemented (explicit allowlist).
-- **Static scaffold setting:** `mcp_bearer_token` remains in settings
-  (unused; removal pending a cleanup patch) — it must not evolve into a
-  shared-credential shortcut.
+  (Phase 10 hardening item). CORS is implemented (explicit allowlist).
+- **No static bearer shortcut:** there is no shared/static MCP bearer
+  setting in configuration; every MCP identity comes from a per-user
+  DB-backed token (WU-8 audit verified the old scaffold field is gone).
 - **Local dev DB:** Postgres.app trust auth on localhost with a
   passwordless local `.env`. Acceptable for local development only;
   hosted deployment (Neon) must use secret-managed credentials + SSL

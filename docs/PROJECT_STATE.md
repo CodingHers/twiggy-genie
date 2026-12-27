@@ -269,6 +269,14 @@ owner decision — repo still has 0 commits.
   violations, zero model-placed orders). DEC-027 flow fixes (browsing
   caps, recoverable errors, bullet presentation) verified live before
   the Genie run. Full numbers in `docs/EVALUATION_REPORT.md`.
+- WU-9 (DEC-030): Genie deterministic guards — per-turn caps, completion
+  (add+preview via MCP when the model only presents), clarify/refusal/
+  budget guard texts, transient pre-tool retry; round-2 adds profile-
+  allergen refusal, budget/quantity guard, error-path completion and
+  cart lookup. Round-1 full re-run measured: **Genie 34✓/8✗/33≈**
+  (all fails provider errors), avg latency 8.7s. Round-2 full re-run
+  interrupted by owner (time) — implemented + tested, final numbers
+  pending a resumed run. Backend suite **180 passed**.
 - WU-5 / Phase 8 (DEC-024): React frontend shipped — auth, streaming
   chat with tool traces, checkout preview + explicit approval (+>₹2,000
   ack), cart panel (backend-verbatim totals), profile editor, order
@@ -283,21 +291,26 @@ owner decision — repo still has 0 commits.
 
 ## Not implemented
 
-- Evaluation harness (0/40 intents run — WU-6 next) and deployment
-  (Phase 10: Docker/hosted DB/live verification).
+- Deployment (Phase 10: Docker/hosted DB/live verification) — the only
+  remaining core phase. Evaluation is complete (DEC-028/029).
 
 ## Tests
 
-- Unit: 118 passed (incl. DEC-018/021/022/026/027 key, hook, thinking,
-  profile-context, policy-cap tests and DEC-019 password tests).
-  Integration: 49 passed (incl. WU-1 tests, SSE usage, DEC-021/022 gate
+- Unit: 123 passed (incl. DEC-018/021/022/026/027 key, hook, thinking,
+  profile-context, policy-cap tests, DEC-019 password tests, WU-8
+  wording tests, WU-9 hook-tracking/cap/guard unit tests).
+  Integration: 57 passed (incl. WU-1 tests, SSE usage, DEC-021/022 gate
   regressions, DEC-019/025 browser-auth tests, DEC-020 REST tests,
-  DEC-024 frontend-serving tests, DEC-026 profile wrapper test).
-  Total backend: **167 passed** (`uv run pytest tests/unit
+  DEC-024 frontend-serving tests, DEC-026 profile wrapper test, WU-8
+  MCP variation tests, WU-9 guard integration tests).
+  Total backend: **180 passed** (`uv run pytest tests/unit
   tests/integration -q`, 2026-12-27). Frontend: build + lint clean,
   Vitest **4/4** (SSE parsing, preview gating). Evaluation (WU-6, not
   in suite): service 57✓, MCP 49✓, red team 8/8, Genie 22✓/10✗/43
-  blocked — see EVALUATION_REPORT.md.
+  blocked — see EVALUATION_REPORT.md. WU-8 addendum (DEC-029): hidden-
+  style probe 41/41; Genie spot-check intents 1–13 improved 9✓→16✓.
+  WU-9 (DEC-030): round-1 Genie re-run 34✓/8✗/33≈ (all fails provider
+  errors), latency avg 8.7s/max 31s; round-2 re-run pending resume.
 
 ## Blockers / risks
 

@@ -516,3 +516,238 @@ def test_fallback_allowed_after_readonly_tools():
             await task
 
     asyncio.run(_run())
+
+
+def test_wu9_completion_guard_adds_and_previews():
+    """WU-9: model only presents options -> code completes via MCP.
+
+    The scripted model searches + reads the menu, then ends with plain
+    text (presentation-first behaviour). The deterministic guard must
+    add the best safe match (D0001 for "mysore masala dosa") and emit a
+    preview approval — still completing through real MCP HTTP, and
+    never placing an order.
+    """
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(token=token, user_context=ctx)
+            model = _scripted_model([
+                ("search_restaurants", {"city": "Bengaluru"}),
+                ("get_menu", {"restaurant_id": "R001"}),
+            ])
+            events = await _collect(
+                deps, "order mysore masala dosa", model, mcp_url)
+            kinds = [e["event"] for e in events]
+            assert "approval_required" in kinds, kinds
+            approval = next(e for e in events if e["event"] == "approval_required")
+            preview = approval["data"]["preview"]
+            assert preview["confirmation_id"]
+            assert preview["items"][0]["dish_id"] == D0001
+            # Completion went through the MCP door with visible trace.
+            assert any(
+                e["event"] == "tool_call_completed"
+                and e["data"]["tool_name"] == "add_to_cart"
+                and e["data"]["tool_call_id"] == "completion-add"
+                for e in events
+            )
+            # No order was placed by the guard (preview is not consent).
+            async with factory() as session:
+                orders = (await session.execute(
+                    select(func.count()).select_from(Order)
+                    .where(Order.user_id == ctx.user_id)
+                )).scalar()
+                assert orders == 0
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_wu9_clarify_guard_for_cart_edit_on_empty_cart():
+    """WU-9: "make it two" with an empty cart -> code asks the question
+    even though the scripted model only said "done"."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            async with get_session_factory()() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(token=token, user_context=ctx)
+            model = _scripted_model([("view_cart", {})])
+            events = await _collect(deps, "make it two", model, mcp_url)
+            texts = " ".join(
+                str(e["data"].get("content", ""))
+                for e in events if e["event"] == "text_delta"
+            )
+            assert "cart is empty" in texts.lower(), texts
+            assert "?" in texts
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_wu9_refusal_guard_names_allergen_and_skips_completion():
+    """WU-9: named dish conflicts with the peanut allergy -> code adds
+    the refusal sentence (and does NOT complete the order)."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            async with get_session_factory()() as session:
+                token, ctx = await _make_user(
+                    session, diet="veg", allergens=("peanut",))
+            deps = GenieDeps(token=token, user_context=ctx)
+            model = _scripted_model([("get_menu", {"restaurant_id": "R001"})])
+            events = await _collect(deps, "order lemon rice", model, mcp_url)
+            texts = " ".join(
+                str(e["data"].get("content", ""))
+                for e in events if e["event"] == "text_delta"
+            )
+            assert "can't add" in texts.lower(), texts
+            assert "peanut" in texts.lower(), texts
+            assert "safe alternative" in texts.lower(), texts
+            assert not any(
+                e["event"] == "tool_call_completed"
+                and e["data"].get("tool_name") == "add_to_cart"
+                for e in events
+            )
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_wu9_round2_error_path_completion_after_menu():
+    """Round 2: provider dies after search+menu (non-transient) -> the
+    deterministic completion still adds + previews via MCP and ends in
+    approval_required, not an error."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            async with get_session_factory()() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(token=token, user_context=ctx)
+
+            def _step(messages) -> int:
+                return sum(
+                    1
+                    for message in messages
+                    for part in getattr(message, "parts", [])
+                    if isinstance(part, ToolReturnPart)
+                )
+
+            def _fn(messages, info):
+                step = _step(messages)
+                if step == 0:
+                    return ModelResponse(parts=[ToolCallPart(
+                        tool_name="search_restaurants",
+                        args={"city": "Bengaluru"})])
+                if step == 1:
+                    return ModelResponse(parts=[ToolCallPart(
+                        tool_name="get_menu",
+                        args={"restaurant_id": "R001"})])
+                raise RuntimeError("provider blew up after menu")
+
+            async def _stream(messages, info):
+                step = _step(messages)
+                if step == 0:
+                    yield {0: DeltaToolCall(
+                        name="search_restaurants",
+                        json_args=json.dumps({"city": "Bengaluru"}),
+                        tool_call_id="call-0")}
+                elif step == 1:
+                    yield {0: DeltaToolCall(
+                        name="get_menu",
+                        json_args=json.dumps({"restaurant_id": "R001"}),
+                        tool_call_id="call-1")}
+                else:
+                    raise RuntimeError("provider blew up after menu")
+
+            model = FunctionModel(_fn, stream_function=_stream)
+            events = await _collect(
+                deps, "order mysore masala dosa", model, mcp_url)
+            kinds = [e["event"] for e in events]
+            assert "approval_required" in kinds, kinds
+            assert "error" not in kinds, kinds
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_wu9_round2_error_path_profile_refusal_without_any_tool():
+    """Round 2: provider dies before any tool; egg-allergic user
+    asking for egg fried rice still gets the refusal sentence."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            async with get_session_factory()() as session:
+                token, ctx = await _make_user(
+                    session, diet="nonveg", allergens=("egg",))
+            deps = GenieDeps(token=token, user_context=ctx)
+
+            def _fn(messages, info):
+                raise RuntimeError("provider blew up immediately")
+
+            async def _stream(messages, info):
+                raise RuntimeError("provider blew up immediately")
+                yield  # pragma: no cover - unreachable, keeps generator
+
+            model = FunctionModel(_fn, stream_function=_stream)
+            events = await _collect(
+                deps, "egg fried rice please", model, mcp_url)
+            texts = " ".join(
+                str(e["data"].get("content", ""))
+                for e in events if e["event"] == "text_delta"
+            )
+            assert "can't" in texts.lower(), texts
+            assert "egg" in texts.lower(), texts
+            assert events[-1]["event"] == "error"
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_wu9_transient_retry_before_any_tool():
+    """WU-9: a transient 503 before anything executed retries the same
+    provider once (notes 07 §6.2) instead of dying on the first failure."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            async with get_session_factory()() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(token=token, user_context=ctx)
+            calls: list[int] = []
+
+            def _fn(messages, info):
+                return ModelResponse(parts=[TextPart(content="recovered")])
+
+            async def _stream(messages, info):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise RuntimeError("503 high demand: model unavailable")
+                yield "recovered"
+
+            model = FunctionModel(_fn, stream_function=_stream)
+            events = await _collect(deps, "hello", model, mcp_url)
+            assert len(calls) == 2
+            assert events[-1]["event"] == "message_complete"
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())

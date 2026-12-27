@@ -40,6 +40,25 @@ asks. Rules you must follow:
 - If the user states any budget or maximum (for example "under 300"),
   pass it to preview_order as max_total_paise (rupees x 100) so the
   preview itself enforces that maximum.
+- Act-or-ask decision (important): if the request names a dish, cuisine
+  or food type with constraints (budget, diet, spice, ETA), it is
+  specific enough — do NOT ask "would you like...?". Search once, view
+  one menu, choose the best dish that is diet-compatible, has no
+  allergen conflict, and fits the stated budget/ETA, then add_to_cart
+  and preview_order, then stop and present the preview. Only ask a
+  clarifying question when a key detail is truly missing (for example
+  "something nice", or "make it two" when view_cart shows an empty
+  cart) — then ask exactly one question and add nothing.
+- Always finish your turn with a short visible text reply. Never end a
+  turn with only a tool call and no text.
+- If the dish the user named conflicts with their allergen/diet profile
+  (``allergen_conflict`` true or ``diet_ok`` false on the menu), do not
+  add it. Say plainly that you cannot add it because of that allergy or
+  diet, and name a safe alternative from the same menu instead.
+- Before adding, estimate quantity x unit price. If it would exceed
+  Rs 2,000 or the user's stated budget, do not add all of it: tell the
+  user the estimated total and ask whether to proceed with fewer items
+  or a lower quantity.
 - To adjust items already in the cart ("make it two", "swap the paneer
   for something less spicy"), first view_cart, then use
   set_cart_item_quantity / remove_cart_item for the line change, and
@@ -109,7 +128,10 @@ async def _process_tool_call(ctx, call_tool, name: str, tool_args: dict, *, stat
         # menu browsing burn the 6-step budget (observed live: 4 searches
         # in one turn). Excess calls are refused with guidance instead of
         # executing; earlier results remain available to the model.
-        caps = {"search_restaurants": 2, "get_menu": 2}
+        # WU-9: the cap values come from the (shared, per-turn) state when
+        # the orchestrator provides them, so a fallback attempt cannot
+        # reset the budget; direct callers keep the DEC-027 defaults.
+        caps = state.get("caps") or {"search_restaurants": 2, "get_menu": 2}
         if name in caps:
             used = state.get("tool_names", []).count(name)
             if used >= caps[name]:
@@ -145,7 +167,36 @@ async def _process_tool_call(ctx, call_tool, name: str, tool_args: dict, *, stat
         return ToolReturn(return_value={"error": f"tool {name!r} timed out"})
     if name == "preview_order":
         deps.last_preview = _extract_preview(result)
+    if state is not None:
+        _track_result(state, name, result)
     return result
+
+
+def _track_result(state: dict, name: str, result) -> None:
+    """WU-9: remember backend-verified facts for the orchestrator guards.
+
+    Menu dishes (with the server-computed diet_ok/allergen_conflict
+    flags), whether the viewed cart was empty, and whether anything was
+    added/previewed. The model cannot influence these values.
+    """
+    value = result.return_value if isinstance(result, ToolReturn) else result
+    if hasattr(value, "model_dump"):
+        value = value.model_dump(mode="json")
+    if name == "get_menu":
+        rows = value if isinstance(value, list) else (
+            value.get("result") if isinstance(value, dict) else None
+        )
+        if isinstance(rows, list):
+            seen = state.setdefault("dishes_seen", {})
+            for dish in rows:
+                if isinstance(dish, dict) and dish.get("id"):
+                    seen[dish["id"]] = dish
+    elif name == "view_cart" and isinstance(value, dict):
+        state["view_cart_empty"] = not value.get("items")
+    elif name == "add_to_cart":
+        state["added"] = True
+    elif name == "preview_order":
+        state["preview_seen"] = True
 
 
 def make_toolset(mcp_url: str, tool_timeout_seconds: float, state=None) -> MCPToolset:

@@ -84,9 +84,10 @@ async def _search(
 ) -> list[RestaurantResult]:
     stmt = select(Restaurant)
     if city is not None:
-        stmt = stmt.where(Restaurant.city == city)
+        # WU-8: case-insensitive exact match ("bengaluru" == "Bengaluru").
+        stmt = stmt.where(func.lower(Restaurant.city) == city.strip().lower())
     if cuisine is not None:
-        stmt = stmt.where(Restaurant.cuisine == cuisine)
+        stmt = stmt.where(func.lower(Restaurant.cuisine) == cuisine.strip().lower())
     if min_rating is not None:
         stmt = stmt.where(Restaurant.rating >= min_rating)
     if price_band is not None:
@@ -96,7 +97,7 @@ async def _search(
         Restaurant.rating.desc().nulls_last(),
         Restaurant.id.asc(),
     )
-    limit = max(1, min(limit, 50))
+    limit = max(1, min(limit, 200))  # WU-8: allow full-catalogue results (120)
     offset = max(0, offset)
 
     filtered = veg_only or max_price_paise is not None or max_eta_minutes is not None
@@ -129,6 +130,9 @@ async def _search(
         if veg_only or max_price_paise is not None:
             qualifies = any(
                 diet_allows(ctx.diet, d.veg_type, d.jain_friendly)
+                # WU-8: veg_only means strictly veg dishes, even for a
+                # nonveg profile whose diet check would allow egg/meat.
+                and (not veg_only or d.veg_type == "veg")
                 and not allergen_conflict(ctx.allergens, d.allergens)
                 and (max_price_paise is None or d.price_paise <= max_price_paise)
                 for d in dishes

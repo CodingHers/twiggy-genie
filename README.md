@@ -22,12 +22,14 @@ could use from Claude, ChatGPT, Gemini, or any MCP client.
 | Evaluation | ✅ All 40 intents run in 3 layers + red team (service 57✓/0✗, MCP 49✓/0✗, Genie 22✓/10✗/43 blocked, red team 8/8) — see `docs/EVALUATION_REPORT.md` |
 | Deployment | ⏳ Phase 10 (Neon/hosted DB planned; local Postgres for development) |
 
-Tests: `167 passed` (unit + integration) after WU-6 (evaluation runner
-plus DEC-026/027 chat-flow fixes; earlier: DEC-017 guardrails,
+Tests: `180 passed` (unit + integration) after WU-9 (Genie deterministic
+guards + DEC-030; earlier: WU-8 contract variations DEC-029, WU-6
+evaluation runner, DEC-026/027 chat-flow fixes, DEC-017 guardrails,
 DEC-019 password auth, DEC-021/022 failover, DEC-023 model A/B).
-Latest commit: `4c09af3`. See `docs/PROJECT_STATE.md` for the
-evidence-backed state and `docs/IMPLEMENTATION_CHECKLIST.md` for the
-phase plan.
+Docker image verified locally (build + migrate + seed + MCP smoke).
+Latest commit: `b9e1951` (WU-8/WU-9/Phase-10-prep changes pending their
+own commit). See `docs/PROJECT_STATE.md` for the evidence-backed state
+and `docs/IMPLEMENTATION_CHECKLIST.md` for the phase plan.
 
 ## Architecture in one paragraph
 
@@ -36,9 +38,9 @@ Streamable HTTP with a per-user bearer token. The server derives an
 immutable `UserContext` from the token, dispatches to shared commerce
 services, and those services — never the LLM — enforce diet, allergen,
 budget, availability, price, preview/consent, and replay rules against
-PostgreSQL. Genie (Phase 7) will be a genuine MCP client over HTTP: its
-model proposes tool calls, the backend validates them, and placement
-requires explicit human approval in the UI (DEC-011).
+PostgreSQL. Genie is a genuine MCP client over HTTP: its model proposes
+tool calls, the backend validates them, and placement requires explicit
+human approval in the UI (DEC-011).
 Full design: `ARCHITECTURE.md` (Rev 9). Decisions: `docs/DECISIONS.md`.
 
 ## Run it locally (development)
@@ -129,8 +131,10 @@ cd backend && uv run python scripts/validate_dataset.py
   coordinates, and no address is ever invented.
 - Cancellation is allowed only in PLACED/ACCEPTED (DEC-009).
 - The unauthenticated `/api/auth/me` probe on page load logs a benign
-  401 in the browser console. No 40-intent evaluation results yet
-  (Phase 9). Not deployed.
+  401 in the browser console. All 40 intents were evaluated in 3 layers
+  + red team (Phase 9); the Genie layer is the weakest (presentation-
+  first behaviour, free-tier provider outages) — see
+  `docs/EVALUATION_REPORT.md`. Not deployed yet (Phase 10).
 - Eight restaurant descriptions contain prompt injections; they are
   seeded verbatim and treated strictly as untrusted data.
 
@@ -148,3 +152,7 @@ land after every phase only on `APPROVE COMMIT`. See
   and simulator under owner-approved, scoped patches; all test results
   above were observed from actual runs. Owner made all product,
   permission, commit, migration, and seed decisions.
+- Phases 7–9 + WU-8 (2026-12-27): same agent built the MCP server/client,
+  Genie orchestration, React frontend, the 40-intent evaluation runner,
+  and the final contract-variation fixes (DEC-029) — every number above
+  comes from an observed test/probe/eval run, including failures.

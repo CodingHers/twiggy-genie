@@ -1,0 +1,15 @@
+.git
+**/node_modules
+**/.venv
+frontend/dist
+backend/eval_results
+backend/.env
+.env
+**/__pycache__
+**/.ruff_cache
+**/.pytest_cache
+.DS_Store
+.playwright-mcp
+ARCHITECTURE_1C.md
+project-docs/references
+backend/src/twiggy_genie/db/models/Untitled

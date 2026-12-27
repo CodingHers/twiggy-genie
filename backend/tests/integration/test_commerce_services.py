@@ -408,3 +408,33 @@ def test_search_dec017_filters_and_centroid_eta():
             assert unknown[0].eta_minutes is not None
 
     asyncio.run(_run())
+
+
+def test_wu8_search_case_and_strict_veg_only():
+    """WU-8: lowercase city/cuisine match; veg_only is strictly veg dishes
+    even for a nonveg profile (egg/nonveg dishes must not qualify a
+    restaurant), while diet and allergen checks still apply on top."""
+    async def _run():
+        async with get_session_factory()() as session:
+            from twiggy_genie.services.restaurants import search_restaurant_results
+
+            nonveg_ctx = await _make_ctx(session, diet="nonveg", allergens=("egg",))
+            lower = await search_restaurant_results(
+                session, nonveg_ctx, city="bengaluru", cuisine="south indian",
+                limit=50,
+            )
+            assert lower
+            assert all(r.restaurant.city == "Bengaluru" for r in lower)
+            assert all(r.restaurant.cuisine == "South Indian" for r in lower)
+
+            veg_only = await search_restaurant_results(
+                session, nonveg_ctx, city="Bengaluru", veg_only=True, limit=50,
+            )
+            assert veg_only
+            for r in veg_only:
+                menu = await get_menu(session, nonveg_ctx, r.restaurant.id)
+                assert any(
+                    d.veg_type == "veg" and "egg" not in d.allergens for d in menu
+                ), r.restaurant.id
+
+    asyncio.run(_run())

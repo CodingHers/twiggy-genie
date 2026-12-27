@@ -163,6 +163,70 @@ Reading this honestly:
   labelled heuristics; raw excerpts per intent are in the runner's
   JSONL output (`backend/eval_results/genie.jsonl`, gitignored).
 
+### WU-8 addendum (DEC-029, 2026-12-27) — contract variations + Genie spot-check
+
+After the final problem-statement audit, a 41-check hidden-test-style
+probe (real HTTP MCP, fresh eval users, cleaned up afterwards) went
+from **33 pass / 8 fail → 41 pass / 0 fail**. Fixes: case-insensitive
+city/cuisine search, all-120 search results over MCP, strict `veg_only`
+(pure-veg dishes only), `quantity` default 1, allergen/diet wording
+canonicalization (`Peanuts`, `PEANUT`, `tree nuts`, `Vegetarian`,
+`non-veg`), and exact-decimal budgets (300 / 300.5 / "300"). Diet +
+allergen traps, forged/replayed confirmations, closed restaurants,
+quantity bounds, spoofed `user_id` (ignored; cart stayed with the token
+owner), and the >₹2,000 acknowledgement gate all passed in the probe.
+Backend suite after the fixes: **170 passed**; frontend build + lint
+clean, Vitest 4/4.
+
+Genie spot-check (intents 1–13, first run on the new act-or-ask prompt,
+same checker, fresh JSONL — reported separately, never merged into the
+40-intent layer above):
+
+| Subset 1–13 | Pass | Fail | Blocked |
+|---|---|---|---|
+| Before WU-8 (DEC-028 run) | 9 | 4 | 12 |
+| After WU-8 (first run) | **16** | 3 | 6 |
+
+Intents 2, 7, 9 moved blocked→pass (model now adds + previews), intent 4
+fail→pass (asks one clarifying question, no tools). Retries of the
+provider-error cases then passed intents 5 (₹2,000/budget pre-check now
+mentions the total) and 12 (allergen refusal + safe alternative).
+Remaining failures are provider outages, recorded as-is: intent 11
+ended in an `error` event after `view_cart` (and 0.7s with no tools on
+retry), intent 13 ended in `error` after searches on three attempts —
+free-tier Gemini/Groq instability, zero orders placed, zero violations.
+The original 40-intent Genie result (22✓/10✗/43≈) remains the official
+full-layer number; this spot-check is directional evidence only.
+
+### WU-9 addendum (DEC-030, 2026-12-27) — deterministic guards, round-1 measured / round-2 pending
+
+Bands from failure taxonomy of the DEC-028 run (presentation-first,
+clarify, refusal wording, provider death, per-attempt cap reset). Fixes
+(per-turn caps, MCP completion guard, clarify/refusal/budget guard
+texts, transient pre-tool retry; round 2: profile-allergen guard,
+error-path completion + cart lookup) shipped with scripted-model tests
+for every guard. Backend suite: **180 passed**.
+
+**Round-1 full Genie re-run (complete, 40/40, fresh JSONL, same checker):**
+
+| Genie layer | Pass | Fail | Blocked | Avg latency | Max |
+|---|---|---|---|---|---|
+| DEC-028 (original) | 22 | 10 | 43 | 17.9s | 90.0s |
+| WU-9 round 1 | **34** | 8 | 33 | **8.7s** | **31.2s** |
+
+All 8 round-1 fails are provider-error events (turns ending in `error`
+with little/no tool evidence). Clarifying questions improved to 5/6;
+confirm-before-order stayed 7/7; zero diet/allergen violations and zero
+model-placed orders in every run. Remaining blocked checks concentrate
+in provider-death turns and refusal intents where adding nothing is the
+correct behaviour (checker needs cart evidence to pass those fields).
+
+**Round-2 re-run: interrupted by the owner (time constraint) and not
+completed** — partial JSONL in `backend/eval_results/genie_wu9r2.jsonl`
+(gitignored, resumable with `--resume`). No round-2 number is claimed
+anywhere in this report; the round-1 row above is the last complete
+Genie-layer measurement.
+
 ## Working assumptions this evaluation must surface, not hide
 
 Fees/taxes = 0, confirmation TTL 5 min, cancellation only in

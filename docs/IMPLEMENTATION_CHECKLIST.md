@@ -98,6 +98,22 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [x] WU-6: 40-intent eval runner (3 layers, resumable) + red team
   (DEC-028) — Done: service 57✓/0✗, MCP 49✓/0✗, Genie 22✓/10✗/43
   blocked, red team 8/8. Commit pending its own approval
+- [x] WU-8: final contract variations (case/alias/budget formats,
+  full search, strict veg_only, quantity default), Genie act-or-ask
+  prompt + never-empty guard, plain-language errors, signup address,
+  docs accuracy (DEC-029) — Done: probe 41/41, backend 170 passed,
+  Genie spot-check (1–13) 9✓→16✓. Commit pending its own approval
+- [x] WU-9: Genie deterministic guards (per-turn caps, MCP completion,
+  clarify/refusal/budget texts, transient retry; round-2 profile/
+  budget/error-path guards) (DEC-030) — Done: suite 180 passed;
+  round-1 Genie re-run 34✓/8✗/33≈ (all fails provider errors);
+  round-2 re-run interrupted (owner time), resume pending. Commit
+  pending its own approval
+- [x] Phase 10 prep: Dockerfile (single container, frontend+backend),
+  .dockerignore, production env template in .env.example — Done and
+  verified locally 2026-12-27: image builds; disposable-Postgres smoke
+  ran migrations to 0004, seeded 120/3,000, /ready ok, MCP unauth 401.
+  Host/DB provisioning pending separate approvals
 - [ ] WU-7: deployment (Docker, hosted DB, deploy env incl.
   `EVAL_TOKEN_ENABLED=true`, live verification) — Pending
 

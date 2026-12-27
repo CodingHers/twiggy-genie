@@ -40,6 +40,30 @@ def test_profile_with_malformed_authorization_returns_401():
     assert response.status_code == 401
 
 
+def test_eval_token_canonicalizes_wording_variations():
+    """WU-8: case/plural allergen spellings, diet synonyms, and
+    int/float/string budgets all canonicalize instead of 422ing."""
+    from decimal import Decimal
+
+    from twiggy_genie.api.schemas.auth import EvalTokenRequest
+
+    parsed = EvalTokenRequest(
+        diet="Vegetarian",
+        allergens=["Peanuts", "PEANUT", "tree nuts", "Eggs"],
+        city="Bengaluru",
+        budget=300.5,
+    )
+    assert parsed.diet == "veg"
+    assert parsed.allergens == ["peanut", "tree_nut", "egg"]
+    assert parsed.budget == Decimal("300.5")
+
+    parsed_str = EvalTokenRequest(
+        diet="non-veg", allergens=[], city="Pune", budget="400",
+    )
+    assert parsed_str.diet == "nonveg"
+    assert parsed_str.budget == Decimal("400")
+
+
 def test_eval_token_rejects_unknown_diet_and_allergen():
     with TestClient(app) as client:
         bad_diet = client.post(

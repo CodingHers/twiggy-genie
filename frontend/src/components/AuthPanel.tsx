@@ -19,6 +19,7 @@ export default function AuthPanel({ onAuthed }: Props) {
   const [diet, setDiet] = useState<string>("veg");
   const [allergens, setAllergens] = useState("");
   const [city, setCity] = useState("Bengaluru");
+  const [address, setAddress] = useState("");
   const [budget, setBudget] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,6 +40,7 @@ export default function AuthPanel({ onAuthed }: Props) {
                 .map((a) => a.trim())
                 .filter(Boolean),
               city,
+              address_line: address.trim() === "" ? null : address.trim(),
               budget: budget.trim() === "" ? null : Number(budget),
             })
           : await login(email, password);
@@ -128,6 +130,15 @@ export default function AuthPanel({ onAuthed }: Props) {
                 required
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
+              />
+            </label>
+            <label>
+              Delivery address (optional)
+              <input
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                autoComplete="street-address"
+                placeholder="Flat / street / area"
               />
             </label>
             <label>

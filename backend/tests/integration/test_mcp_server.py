@@ -299,3 +299,69 @@ def test_menu_flags_search_eta_and_budget_trap_over_mcp():
             await _stop_server(server, task)
 
     asyncio.run(_run())
+
+
+def test_wu8_variations_case_full_results_default_quantity_spoof():
+    """WU-8 variations over real HTTP MCP.
+
+    - city/cuisine filters are case-insensitive
+    - an unfiltered search returns the whole 120-restaurant catalogue
+    - veg_only for a nonveg profile still means strictly veg dishes
+    - add_to_cart without quantity defaults to 1
+    - a spoofed user_id argument cannot move the cart to another user
+      (the SDK drops unknown fields; identity stays with the token)
+    """
+    async def _run():
+        server, task, port = await _start_server()
+        try:
+            async with get_session_factory()() as session:
+                veg_token = await _make_token(
+                    session, diet="veg", allergens=("peanut",))
+                nonveg_token = await _make_token(session, diet="nonveg")
+
+            async def _veg_flow(client):
+                lower_city = _rows(await client.call_tool(
+                    "search_restaurants", {"city": "bengaluru"}))
+                assert len(lower_city) == 20
+                assert all(r["city"] == "Bengaluru" for r in lower_city)
+
+                lower_cuisine = _rows(await client.call_tool(
+                    "search_restaurants", {"cuisine": "south indian"}))
+                assert lower_cuisine
+                assert all(r["cuisine"] == "South Indian" for r in lower_cuisine)
+
+                everything = _rows(await client.call_tool(
+                    "search_restaurants", {}))
+                assert len(everything) == 120
+
+                # Omitted quantity defaults to 1 (D0001 is R001, veg-safe here).
+                cart = _rows(await client.call_tool(
+                    "add_to_cart", {"dish_id": D0001}))
+                assert cart["items"][0]["quantity"] == 1
+
+            await _with_client(port, veg_token, _veg_flow)
+
+            async def _nonveg_flow(client):
+                veg_only = _rows(await client.call_tool(
+                    "search_restaurants", {"veg_only": True, "city": "Bengaluru"}))
+                assert veg_only
+                first_menu = _rows(await client.call_tool(
+                    "get_menu", {"restaurant_id": veg_only[0]["id"]}))
+                assert any(d["veg_type"] == "veg" for d in first_menu)
+
+                # Spoofed identity field: either rejected by the SDK or
+                # ignored — never applied. The dish must land (or not)
+                # in THIS caller's cart only.
+                spoofed = await client.call_tool(
+                    "add_to_cart",
+                    {"dish_id": D0001, "quantity": 1,
+                     "user_id": "00000000-0000-0000-0000-000000000000"})
+                if not spoofed.is_error:
+                    cart = _rows(await client.call_tool("view_cart", {}))
+                    assert cart["items"][0]["dish_id"] == D0001
+
+            await _with_client(port, nonveg_token, _nonveg_flow)
+        finally:
+            await _stop_server(server, task)
+
+    asyncio.run(_run())

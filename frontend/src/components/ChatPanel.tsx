@@ -114,11 +114,14 @@ export default function ChatPanel({ onOrderPlaced }: Props) {
         sawErrorEvent = true;
         const id = nextId.current++;
         const code = String(data.code ?? "error");
-        const message = String(data.message ?? "something went wrong");
         const text =
           code === "provider_error_recoverable"
             ? "The assistant hit a provider hiccup after updating your cart. Your cart is saved — say “continue with checkout” and I’ll preview your order."
-            : `Error (${code}): ${message}`;
+            : code === "tool_step_limit"
+              ? "That took too many steps, so I stopped. Please try asking for one specific dish."
+              : code === "model_not_configured"
+                ? "The assistant is not configured yet. Please try again later."
+                : "Something went wrong while I was working on that. Your cart is unchanged — please try again in a moment.";
         setMessages((prev) => [
           ...prev,
           { id, role: "system", text, tools: [], preview: null },

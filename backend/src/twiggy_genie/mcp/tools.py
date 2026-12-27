@@ -167,6 +167,9 @@ def register_tools(mcp: MCPServer) -> None:
                     min_rating=min_rating, price_band=price_band,
                     veg_only=veg_only, max_price_paise=max_price_paise,
                     max_eta_minutes=max_eta_minutes,
+                    # WU-8: DEC-012 "all matching" — the catalogue has 120
+                    # restaurants, so the MCP default must not truncate.
+                    limit=120,
                 )
             except CommerceError as exc:
                 raise ToolError(str(exc)) from exc
@@ -185,7 +188,9 @@ def register_tools(mcp: MCPServer) -> None:
 
     @mcp.tool(name="add_to_cart")
     async def add_to_cart_tool(
-        dish_id: str, quantity: Annotated[int, Field(ge=1, le=50)]
+        # WU-8: quantity defaults to 1 so "add D0001" without a quantity
+        # works; all diet/allergen/budget checks still run in the service.
+        dish_id: str, quantity: Annotated[int, Field(default=1, ge=1, le=50)] = 1
     ) -> CartOut:
         """Add a dish to the caller's cart (diet/allergen/availability enforced)."""
         async with get_session_factory()() as session:

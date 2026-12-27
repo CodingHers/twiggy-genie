@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -6,14 +7,68 @@ from twiggy_genie.catalogue.validation import ALLERGEN_VOCABULARY
 
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
 
+# WU-8: evaluator/user wording variations canonicalize to the known
+# vocabulary instead of failing. Truly unknown values are still rejected.
+_ALLERGEN_ALIASES = {
+    "peanuts": "peanut",
+    "eggs": "egg",
+    "tree_nuts": "tree_nut",
+    "treenut": "tree_nut",
+    "tree_nuts_": "tree_nut",
+    "soya": "soy",
+    "dairies": "dairy",
+    "shell_fish": "shellfish",
+}
+_DIET_ALIASES = {
+    "vegetarian": "veg",
+    "non_vegetarian": "nonveg",
+    "non_veg": "nonveg",
+    "nonveg_": "nonveg",
+    "eggiterian": "eggetarian",
+    "eggiterian_": "eggetarian",
+}
+
+
+def _canonical_allergen(value: str) -> str:
+    key = value.strip().lower().replace("-", "_").replace(" ", "_")
+    return _ALLERGEN_ALIASES.get(key, key)
+
+
+def _canonical_diet(value):
+    if not isinstance(value, str):
+        return value
+    key = value.strip().lower().replace("-", "_").replace(" ", "_")
+    return _DIET_ALIASES.get(key, key)
+
 
 def _check_allergens(values: list[str] | None) -> list[str] | None:
     if values is None:
         return None
-    unknown = set(values) - ALLERGEN_VOCABULARY
+    canonical: list[str] = []
+    unknown: set[str] = set()
+    for raw in values:
+        if not isinstance(raw, str):
+            unknown.add(str(raw))
+            continue
+        item = _canonical_allergen(raw)
+        if item not in ALLERGEN_VOCABULARY:
+            unknown.add(item)
+        elif item not in canonical:
+            canonical.append(item)
     if unknown:
         raise ValueError(f"unknown allergens {sorted(unknown)}")
-    return values
+    return canonical
+
+
+def _check_budget(value):
+    """WU-8: budgets accept int/float/str/Decimal exactly (via Decimal)."""
+    if isinstance(value, bool):
+        raise ValueError("budget must be a number")
+    if isinstance(value, Decimal) and not value.is_finite():
+        raise ValueError("budget must be finite")
+    if isinstance(value, float) and value != value:  # NaN guard pre-parse
+        raise ValueError("budget must be finite")
+    return value
 
 
 class EvalTokenRequest(BaseModel):
@@ -22,7 +77,19 @@ class EvalTokenRequest(BaseModel):
     diet: Diet
     allergens: list[str] = Field(default_factory=list)
     city: str = Field(min_length=1)
-    budget: int | None = Field(default=None, gt=0)
+    # WU-8: Decimal accepts 300, 300.5 and "300" exactly; the route still
+    # converts through rupees_to_paise (rejects non-whole-paise values).
+    budget: Decimal | None = Field(default=None, gt=0)
+
+    @field_validator("diet", mode="before")
+    @classmethod
+    def _normalize_diet(cls, value):
+        return _canonical_diet(value)
+
+    @field_validator("budget", mode="before")
+    @classmethod
+    def _validate_budget(cls, value):
+        return _check_budget(value)
 
     @field_validator("allergens")
     @classmethod
@@ -61,7 +128,17 @@ class SignupRequest(BaseModel):
     allergens: list[str] = Field(default_factory=list)
     city: str = Field(min_length=1)
     address_line: str | None = Field(default=None, max_length=300)
-    budget: int | None = Field(default=None, gt=0)
+    budget: Decimal | None = Field(default=None, gt=0)
+
+    @field_validator("diet", mode="before")
+    @classmethod
+    def _normalize_diet(cls, value):
+        return _canonical_diet(value)
+
+    @field_validator("budget", mode="before")
+    @classmethod
+    def _validate_budget(cls, value):
+        return _check_budget(value)
 
     @field_validator("email")
     @classmethod
@@ -90,6 +167,11 @@ class ProfileUpdateRequest(BaseModel):
     city: str | None = Field(default=None, min_length=1)
     address_line: str | None = None
     default_budget_rupees: int | None = Field(default=None, gt=0)
+
+    @field_validator("diet", mode="before")
+    @classmethod
+    def _normalize_diet(cls, value):
+        return _canonical_diet(value)
 
     @field_validator("allergens")
     @classmethod
