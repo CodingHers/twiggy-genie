@@ -71,7 +71,10 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [x] WU-2A: explicit provider API keys in settings, remove dead scaffold
   settings, SSE usage capture (DEC-018) — Done + verified (124 tests;
   commit pending its own approval)
-- [ ] WU-2B: live Gemini/Groq smoke (owner keys in backend/.env) — Pending
+- [x] WU-2B: live Gemini/Groq smoke (owner keys in backend/.env) — Done:
+  9/10 checks passed; Scenario A failed (30s timeout + Groq 429 TPM on
+  large context, no order placed). See EVALUATION_REPORT.md. WU-2C fix
+  proposed next; script + docs commit pending its own approval
 - [ ] WU-3: Argon2 password signup/login + browser session/CSRF/CORS
   (Phase 3C; argon2-cffi install + migration 0004, separate approvals) — Pending
 - [ ] WU-4: REST cart/order reads + Genie cart-edit wrappers, real

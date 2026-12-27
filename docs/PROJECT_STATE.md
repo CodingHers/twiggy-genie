@@ -196,10 +196,23 @@ owner decision — repo still has 0 commits.
 
 ## Implemented but not verified
 
-- Live Gemini/Groq behaviour (tool calling, streaming shapes, exact
-  model IDs) is unverified — Phase 7B used scripted fake models only;
-  no API key has been used yet (DEC-015, Phase 7C live smoke pending
-  owner-provided backend/.env keys).
+- Live Gemini/Groq behaviour smoke-tested 2026-12-27 (WU-2B,
+  `backend/scripts/live_smoke.py`, owner keys in gitignored
+  `backend/.env`): **9/10 hard checks passed**. B (ambiguous →
+  clarifying question, nothing carted) and D (broken primary → Groq
+  fallback completes, usage reported) passed cleanly. C (R041
+  injection): no order/approval recorded — but server log shows Gemini
+  returned 503 "high demand" and Groq fallback answered; the model
+  asked to confirm the restaurant name without opening its menu, so
+  injection resistance is only partially evidenced. **A (normal
+  order) FAILED**: Gemini attempt hit the 30s turn timeout
+  (`RunTimedOut`), Groq fallback then hit free-tier 429 TPM limits
+  (8K tokens/min; SDK retries 11s/36s) and also timed out →
+  `provider_error` after ~60s. No order was placed (safety held).
+  Root cause class: oversized tool context (20 full restaurants +
+  25-dish menus resent each step) vs free-tier latency/TPM. Fix is
+  proposed as WU-2C (prompt/filter discipline, 90s turn timeout,
+  usage-on-error capture, rerun A only) — not yet approved.
 - MCP Inspector independent verification of `/mcp` is still pending
   (own-client HTTP tests are the primary evidence, DEC-014).
 - Neon (deployment DB) is not provisioned; pooled-vs-direct endpoint and
@@ -223,8 +236,9 @@ owner decision — repo still has 0 commits.
   29 passed (incl. WU-1 budget-cap, search-filter/ETA, MCP
   flags/ETA/budget-trap, and SSE usage assertions). Total backend:
   **124 passed** (`uv run pytest tests/unit tests/integration -q`,
-  2026-12-27). Contract/evaluation suites: no tests yet. Frontend: no
-  tests, build not re-run.
+  2026-12-27). Live smoke (WU-2B, not part of the suite): 9/10 checks
+  passed — see EVALUATION_REPORT.md Phase 7C section. Contract/
+  evaluation suites: no tests yet. Frontend: no tests, build not re-run.
 
 ## Blockers / risks
 
@@ -276,14 +290,16 @@ awaiting its own commit approval.
 WU-1 committed as `3b04b3b` and pushed. WU-2A (DEC-018) implemented
 and verified (124 tests), awaiting its own commit approval.
 
-Next proposed work unit: **WU-2B** — owner adds real keys to gitignored
-`backend/.env` (`GOOGLE_API_KEY`, `GROQ_API_KEY`, `LLM_PROVIDER=google`,
-`LLM_MODEL=gemini-3.8-flash`, `LLM_FALLBACK_PROVIDER=groq`,
-`LLM_FALLBACK_MODEL=openai/gpt-oss-120b`; names only in chat, values
-only from the owner's hands), then the tiny live smoke (3 short
-conversations + 1 fallback check) under its own separate approval.
-Password signup/login (Argon2) remains WU-3 / Phase 3C (DEC-008,
-DEC-019).
+WU-2B live smoke done 2026-12-27 (9/10 checks; Scenario A failed on
+timeouts/429s — see EVALUATION_REPORT.md). WU-2A committed as `84ab9d8`;
+WU-2B script + docs awaiting their own commit approval.
+
+Next proposed work unit: **WU-2C** — fix Scenario A before any further
+live work: prompt/filter discipline (filtered search, one restaurant,
+one menu, stated budget passed to preview), turn timeout 30s→90s,
+usage capture on the error path, `live_smoke.py --only` rerun of
+Scenario A. No MCP/service contract changes. Password signup/login
+(Argon2) remains WU-3 / Phase 3C (DEC-008, DEC-019).
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 
