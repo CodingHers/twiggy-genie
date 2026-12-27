@@ -27,6 +27,36 @@ interface Props {
   onOrderPlaced: () => void;
 }
 
+// Bonus: voice ordering via the browser SpeechRecognition API (no
+// library, no audio leaves the browser except to the provider's own
+// speech service). Minimal structural typing for the two shapes
+// (standard + webkit-prefixed Chrome/Edge).
+interface SpeechRecognitionResultLike {
+  transcript: string;
+}
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<ArrayLike<SpeechRecognitionResultLike>>;
+}
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
 const TOOL_LABELS: Record<string, string> = {
   search_restaurants: "Searching restaurants",
   get_menu: "Viewing menu",
@@ -69,6 +99,9 @@ export default function ChatPanel({ onOrderPlaced }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceSupported] = useState(() => getSpeechRecognitionCtor() !== null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const historyRef = useRef<ChatHistoryItem[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const nextId = useRef(1);
@@ -188,6 +221,39 @@ export default function ChatPanel({ onOrderPlaced }: Props) {
     if (summary) historyRef.current.push({ role: "assistant", content: summary });
   }
 
+  function toggleVoice() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+    const recognition = new Ctor();
+    // en-IN understands Indian English and Roman Hinglish best.
+    recognition.lang = "en-IN";
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      let transcript = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const result = event.results[i];
+        for (let j = 0; j < result.length; j++) {
+          transcript += result[j].transcript;
+        }
+      }
+      const text = transcript.trim();
+      if (text) {
+        // Transcript lands in the composer for review — the user always
+        // presses Send themselves (no auto-submit of spoken orders).
+        setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+      }
+    };
+    recognition.onerror = () => setListening(false);
+    recognition.onend = () => setListening(false);
+    recognitionRef.current = recognition;
+    setListening(true);
+    recognition.start();
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     const text = input.trim();
@@ -253,6 +319,21 @@ export default function ChatPanel({ onOrderPlaced }: Props) {
           placeholder="Ask for food…"
           disabled={streaming}
         />
+        <button
+          type="button"
+          className="btn"
+          onClick={toggleVoice}
+          disabled={!voiceSupported || streaming}
+          aria-pressed={listening}
+          aria-label="Voice input"
+          title={
+            voiceSupported
+              ? "Speak in English or Hinglish — transcript appears here for you to review and send"
+              : "Voice input is not supported in this browser"
+          }
+        >
+          {listening ? "Listening…" : "Voice"}
+        </button>
         {streaming ? (
           <button type="button" className="btn" onClick={() => abortRef.current?.abort()}>
             Stop

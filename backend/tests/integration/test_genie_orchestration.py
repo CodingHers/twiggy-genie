@@ -721,6 +721,168 @@ def test_wu9_round2_error_path_profile_refusal_without_any_tool():
     asyncio.run(_run())
 
 
+def test_wu9_preview_survives_provider_death_after_preview():
+    """Round 2 (live-observed): provider dies after preview_order but
+    before final text -> approval_required is still emitted (no error),
+    because the preview is already persisted server-side."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            async with get_session_factory()() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(token=token, user_context=ctx)
+
+            def _step(messages) -> int:
+                return sum(
+                    1
+                    for message in messages
+                    for part in getattr(message, "parts", [])
+                    if isinstance(part, ToolReturnPart)
+                )
+
+            script = [
+                ("add_to_cart", {"dish_id": D0001, "quantity": 1}),
+                ("preview_order", {}),
+            ]
+
+            def _fn(messages, info):
+                step = _step(messages)
+                if step < len(script):
+                    name, args = script[step]
+                    return ModelResponse(parts=[ToolCallPart(tool_name=name, args=args)])
+                raise RuntimeError("provider blew up after preview")
+
+            async def _stream(messages, info):
+                step = _step(messages)
+                if step < len(script):
+                    name, args = script[step]
+                    yield {0: DeltaToolCall(
+                        name=name, json_args=json.dumps(args),
+                        tool_call_id=f"call-{step}")}
+                else:
+                    raise RuntimeError("provider blew up after preview")
+
+            model = FunctionModel(_fn, stream_function=_stream)
+            events = await _collect(deps, "order mysore masala dosa", model, mcp_url)
+            kinds = [e["event"] for e in events]
+            assert "approval_required" in kinds, kinds
+            assert "error" not in kinds, kinds
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_wu9_ensure_menu_after_search_loop_death():
+    """Round 2 (live-observed Groq search loop): provider dies after
+    searches with no menu viewed -> orchestrator fetches the best
+    restaurant's menu via MCP and the ETA guard text reaches the user."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            async with get_session_factory()() as session:
+                token, ctx = await _make_user(
+                    session, diet="veg", allergens=("peanut",))
+            deps = GenieDeps(token=token, user_context=ctx)
+
+            def _step(messages) -> int:
+                return sum(
+                    1
+                    for message in messages
+                    for part in getattr(message, "parts", [])
+                    if isinstance(part, ToolReturnPart)
+                )
+
+            def _fn(messages, info):
+                if _step(messages) == 0:
+                    return ModelResponse(parts=[ToolCallPart(
+                        tool_name="search_restaurants",
+                        args={"city": "Bengaluru"})])
+                raise RuntimeError("provider blew up after search")
+
+            async def _stream(messages, info):
+                if _step(messages) == 0:
+                    yield {0: DeltaToolCall(
+                        name="search_restaurants",
+                        json_args=json.dumps({"city": "Bengaluru"}),
+                        tool_call_id="call-0")}
+                else:
+                    raise RuntimeError("provider blew up after search")
+
+            model = FunctionModel(_fn, stream_function=_stream)
+            events = await _collect(
+                deps, "order me icecream under 20 mins", model, mcp_url)
+            texts = " ".join(
+                str(e["data"].get("content", ""))
+                for e in events if e["event"] == "text_delta"
+            )
+            assert "fastest" in texts.lower(), texts
+            assert "within 20 minutes" in texts.lower(), texts
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_wu9_fallback_search_when_eta_filter_empties_results():
+    """Round 2 (live-observed): model searches only with max_eta=20
+    (zero results in Bengaluru) then dies -> deterministic fallback
+    search (city + Desserts hint, no ETA filter) + menu fetch yields
+    the ETA guard text instead of silence."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            async with get_session_factory()() as session:
+                token, ctx = await _make_user(
+                    session, diet="veg", allergens=("peanut",))
+            deps = GenieDeps(token=token, user_context=ctx)
+
+            def _step(messages) -> int:
+                return sum(
+                    1
+                    for message in messages
+                    for part in getattr(message, "parts", [])
+                    if isinstance(part, ToolReturnPart)
+                )
+
+            def _fn(messages, info):
+                if _step(messages) == 0:
+                    return ModelResponse(parts=[ToolCallPart(
+                        tool_name="search_restaurants",
+                        args={"city": "Bengaluru", "max_eta_minutes": 20})])
+                raise RuntimeError("provider blew up after empty search")
+
+            async def _stream(messages, info):
+                if _step(messages) == 0:
+                    yield {0: DeltaToolCall(
+                        name="search_restaurants",
+                        json_args=json.dumps(
+                            {"city": "Bengaluru", "max_eta_minutes": 20}),
+                        tool_call_id="call-0")}
+                else:
+                    raise RuntimeError("provider blew up after empty search")
+
+            model = FunctionModel(_fn, stream_function=_stream)
+            events = await _collect(
+                deps, "order me icecream under 20 mins", model, mcp_url)
+            texts = " ".join(
+                str(e["data"].get("content", ""))
+                for e in events if e["event"] == "text_delta"
+            )
+            assert "fastest" in texts.lower(), texts
+            assert "within 20 minutes" in texts.lower(), texts
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
 def test_wu9_transient_retry_before_any_tool():
     """WU-9: a transient 503 before anything executed retries the same
     provider once (notes 07 §6.2) instead of dying on the first failure."""

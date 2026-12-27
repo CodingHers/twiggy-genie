@@ -13,6 +13,8 @@ import dataclasses
 import re
 import time
 import uuid
+from datetime import timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from collections.abc import AsyncIterator
 from datetime import datetime
 from decimal import Decimal
@@ -118,6 +120,90 @@ def _history_messages(history: list[dict] | None):
     return messages or None
 
 
+try:
+    _INDIA_TZ = ZoneInfo("Asia/Kolkata")
+except ZoneInfoNotFoundError:  # slim images without tzdata: IST is UTC+5:30
+    _INDIA_TZ = timezone(timedelta(hours=5, minutes=30), name="IST")
+
+
+def _india_now() -> datetime:
+    return datetime.now(_INDIA_TZ)
+
+
+def _time_context(now: datetime) -> str:
+    """Bonus (time-of-day): server-derived India time label for the prompt."""
+    hour = now.hour
+    if 5 <= hour < 11:
+        label = "morning"
+    elif 11 <= hour < 16:
+        label = "afternoon"
+    elif 16 <= hour < 19:
+        label = "evening"
+    elif 19 <= hour < 23:
+        label = "dinner time"
+    else:
+        label = "late night"
+    return f"current time in India: {now:%I:%M %p} ({label})"
+
+
+_WMO_LABELS = {
+    0: "clear sky", 1: "mostly clear", 2: "partly cloudy", 3: "overcast",
+    45: "foggy", 48: "foggy",
+    51: "light drizzle", 53: "drizzle", 55: "drizzle",
+    61: "light rain", 63: "rain", 65: "heavy rain",
+    80: "rain showers", 81: "rain showers", 82: "heavy rain showers",
+    95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail",
+    71: "snow", 73: "snow", 75: "snow", 77: "snow",
+}
+
+
+def _weather_label(code: int) -> str:
+    return _WMO_LABELS.get(code, "mixed weather")
+
+
+_weather_cache: dict[tuple[float, float], tuple[float, str]] = {}
+
+
+async def _weather_context(deps: GenieDeps) -> str | None:
+    """Bonus (weather): city-level weather via Open-Meteo (no key needed).
+
+    Best-effort context only: any failure returns None and the turn
+    proceeds exactly as before. Coordinates are the dataset city
+    centroid already in UserContext; results cache for 30 minutes.
+    """
+    ctx = deps.user_context
+    lat, lng = getattr(ctx, "user_lat", None), getattr(ctx, "user_lng", None)
+    if lat is None or lng is None:
+        return None
+    key = (round(float(lat), 1), round(float(lng), 1))
+    cached = _weather_cache.get(key)
+    if cached is not None and cached[0] > time.monotonic():
+        return cached[1]
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            response = await client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": key[0], "longitude": key[1],
+                    "current": "temperature_2m,weather_code",
+                    "timezone": "Asia/Kolkata",
+                },
+            )
+            response.raise_for_status()
+            current = response.json().get("current") or {}
+        temp = current.get("temperature_2m")
+        code = current.get("weather_code")
+        if temp is None or code is None:
+            return None
+        text = f"weather near your city now: {_weather_label(int(code))}, {float(temp):.0f}°C"
+    except Exception:  # noqa: BLE001 - bonus context must never break a turn
+        return None
+    _weather_cache[key] = (time.monotonic() + 1800, text)
+    return text
+
+
 def _profile_context(deps: GenieDeps) -> str:
     """Verified profile defaults for the system prompt (DEC-026).
 
@@ -140,6 +226,7 @@ def _profile_context(deps: GenieDeps) -> str:
             f"- city: {ctx.city}",
             f"- default budget: {budget}",
             f"- delivery address: {address}",
+            f"- {_time_context(_india_now())}",
         ]
     )
 
@@ -297,10 +384,26 @@ def _eta_cap_minutes(prompt: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _pick_completion_dish(prompt: str, state: dict) -> dict | None:
-    """Deterministic best safe dish, or None (see DEC-029/WU-9 rules)."""
+_ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3}
+
+
+def _pick_completion_dish(
+    prompt: str, state: dict, history_text: str = "", profile_allergens=None
+) -> dict | None:
+    """Deterministic best safe dish, or None (see DEC-029/WU-9 rules).
+
+    Follow-ups like "add the first one" resolve through the previous
+    assistant listing in ``history_text`` (observed live: turn-2 picker
+    saw only the bare prompt and wrongly declined to complete).
+    """
     if _is_cart_edit_prompt(prompt) or _is_vague_prompt(prompt):
         return None
+    # Named profile allergen in the request ("egg fried rice" from an
+    # egg-allergic user): refusal must win over any substitution add.
+    if profile_allergens:
+        for token in _tokens(prompt):
+            if _ALLERGEN_SYNONYMS.get(token, token) in profile_allergens:
+                return None
     if _named_conflict(prompt, state) is not None:
         return None  # refusal path takes precedence over adding
     candidates = _safe_candidates(prompt, state)
@@ -320,10 +423,29 @@ def _pick_completion_dish(prompt: str, state: dict) -> dict | None:
         ]
         if not candidates:
             return None
+    # Ordinal follow-up ("add the first one"): resolve against the
+    # order dishes were listed in the previous assistant reply.
+    prompt_tokens = _tokens(prompt)
+    ordinal = next((w for w in _ORDINALS if w in prompt_tokens), None)
+    if ordinal is not None and history_text:
+        ordered = sorted(
+            (d for d in candidates if (d.get("name") or "").lower() in history_text.lower()),
+            key=lambda d: history_text.lower().index((d.get("name") or "").lower()),
+        )
+        idx = _ORDINALS[ordinal]
+        if idx < len(ordered):
+            return ordered[idx]
     # Never auto-add an unrelated dish when the user named a specific
     # food that no seen dish matches (e.g. "icecream" when only desserts
-    # exist): completion only for named matches or generic categories.
+    # exist): completion only for named matches (current prompt or the
+    # conversation history it refers to) or generic categories.
     best_match = max(_name_match(prompt, d) for d in candidates)
+    if best_match == 0 and history_text:
+        history_tokens = _tokens(history_text)
+        best_match = max(
+            len({t for t in _tokens(d.get("name", "")) if len(t) >= 3} & history_tokens)
+            for d in candidates
+        )
     if best_match == 0 and not (_tokens(prompt) & _CATEGORY_TOKENS):
         return None
     wants_spicy = "spicy" in _tokens(prompt) and "less spicy" not in prompt.lower() \
@@ -419,6 +541,32 @@ def _guard_texts(
                     "avoid it. Please choose a different dish and I'll find "
                     "a safe alternative."
                 ]
+    eta_cap = _eta_cap_minutes(prompt)
+    if (
+        dishes_seen and safe and eta_cap is not None
+        and not _has_refusal(joined) and "?" not in joined
+    ):
+        restaurant_eta = state.get("restaurant_eta") or {}
+
+        def _within(dish: dict) -> bool:
+            eta = restaurant_eta.get(dish.get("restaurant_id") or "")
+            return (eta is None or eta <= eta_cap) and (dish.get("prep_minutes") or 0) <= eta_cap
+
+        if not any(_within(d) for d in safe):
+            known = [v for v in restaurant_eta.values() if v]
+            fastest = min(known) if known else None
+            names = ", ".join(
+                f"{d.get('name')} — ₹{(d.get('price_paise') or 0) // 100}" for d in safe[:3]
+            )
+            fastest_txt = (
+                f"fastest estimated delivery is ~{fastest} min"
+                if fastest else "nothing can arrive that quickly"
+            )
+            return [
+                f"I couldn't find anything deliverable within {eta_cap} minutes — "
+                f"the {fastest_txt}. Closest safe options: {names}. "
+                "Would you like one of these instead?"
+            ]
     if dishes_seen and not safe and not _has_refusal(joined) and "?" not in joined:
         return [
             "I couldn't find a dish that fits your diet, allergies and "
@@ -453,6 +601,98 @@ async def _complete_order_via_mcp(settings, deps: GenieDeps, dish: dict, quantit
     return cart, preview
 
 
+_CUISINE_HINTS = {
+    "icecream": "Desserts", "ice": "Desserts", "cream": "Desserts",
+    "dessert": "Desserts", "desserts": "Desserts", "sweet": "Desserts",
+    "sweets": "Desserts", "gulab": "Desserts", "rasmalai": "Desserts",
+    "custard": "Desserts", "jamun": "Desserts", "brownie": "Desserts",
+    "brownies": "Desserts", "cake": "Desserts", "kulfi": "Desserts",
+    "biryani": "Biryani", "chinese": "Chinese", "noodles": "Chinese",
+    "seafood": "Seafood", "fish": "Seafood", "prawn": "Seafood",
+    "chaat": "Street Food", "street": "Street Food",
+    "salad": "Healthy", "healthy": "Healthy",
+    "dosa": "South Indian", "idli": "South Indian",
+    "paneer": "North Indian", "thali": "North Indian",
+}
+
+
+def _cuisine_hint(text: str) -> str | None:
+    tokens = _tokens(text)
+    for token in ("icecream", "dessert", "desserts"):
+        if token in tokens:
+            return "Desserts"
+    for token in sorted(tokens):
+        if token in _CUISINE_HINTS:
+            return _CUISINE_HINTS[token]
+    return None
+
+
+async def _ensure_search_evidence(
+    settings, deps: GenieDeps, state: dict, prompt: str, history_text: str = ""
+) -> None:
+    """Round 2: model produced NO restaurant evidence (e.g. search-loop
+    with an ETA filter that empties results). One deterministic MCP
+    search (profile city + cuisine hint, no ETA filter) supplies it.
+    Failure paths only; silent on any error."""
+    if state.get("restaurants_seen") or state.get("dishes_seen"):
+        return
+    args: dict = {"city": deps.user_context.city}
+    hint = _cuisine_hint(f"{prompt} {history_text}")
+    if hint:
+        args["cuisine"] = hint
+    if deps.user_context.diet in ("veg", "jain"):
+        args["veg_only"] = True
+    try:
+        rows = await call_tool_via_mcp(
+            settings.mcp_url, deps.token, "search_restaurants", args
+        )
+    except McpCallError:
+        return
+    if isinstance(rows, dict) and isinstance(rows.get("result"), list):
+        rows = rows["result"]
+    if isinstance(rows, list):
+        etas = state.setdefault("restaurant_eta", {})
+        seen = state.setdefault("restaurants_seen", [])
+        seen_ids = {r.get("id") for r in seen}
+        for row in rows:
+            if isinstance(row, dict) and row.get("id"):
+                if row.get("eta_minutes"):
+                    etas[row["id"]] = row["eta_minutes"]
+                if row["id"] not in seen_ids:
+                    seen.append(row)
+                    seen_ids.add(row["id"])
+
+
+async def _ensure_menu_evidence(settings, deps: GenieDeps, state: dict) -> None:
+    """Round 2: model searched but never viewed a menu (observed live:
+    search-loop burns the step budget). Fetch the best restaurant's
+    menu deterministically via MCP so picker/guards have evidence.
+    Read-only; fires at most once per turn; failures are silent."""
+    if state.get("dishes_seen") or state.get("_menu_ensured"):
+        return
+    state["_menu_ensured"] = True
+    rests = [
+        r for r in (state.get("restaurants_seen") or []) if r.get("is_open")
+    ]
+    if not rests:
+        return
+    rests.sort(key=lambda r: (r.get("eta_minutes") is None, r.get("eta_minutes") or 0))
+    try:
+        rows = await call_tool_via_mcp(
+            settings.mcp_url, deps.token, "get_menu",
+            {"restaurant_id": rests[0]["id"]},
+        )
+    except McpCallError:
+        return
+    if isinstance(rows, dict) and isinstance(rows.get("result"), list):
+        rows = rows["result"]
+    if isinstance(rows, list):
+        seen = state.setdefault("dishes_seen", {})
+        for dish in rows:
+            if isinstance(dish, dict) and dish.get("id"):
+                seen[dish["id"]] = dish
+
+
 def _preview_dict(preview) -> dict | None:
     if isinstance(preview, dict) and preview.get("confirmation_id"):
         return preview
@@ -479,6 +719,16 @@ async def stream_turn(
     emitted_content = False
     emitted_text = False
     profile_context = _profile_context(deps)
+    # Last assistant reply text, for resolving follow-ups ("add the
+    # first one") in the completion guard.
+    history_text = ""
+    for item in reversed(history or []):
+        if isinstance(item, dict) and item.get("role") == "assistant":
+            history_text = str(item.get("content") or "")
+            break
+    weather = await _weather_context(deps)
+    if weather:
+        profile_context = f"{profile_context}\n- {weather}"
     turn_started = time.monotonic()
     last_error: Exception | None = None
     # WU-9: ONE state per turn (shared across provider attempts) so the
@@ -607,12 +857,24 @@ async def stream_turn(
                         )
                     },
                 }
+            # Round 2: model searched but never viewed a menu -> fetch
+            # the best restaurant's menu deterministically (read-only).
+            if (
+                not turn_state.get("dishes_seen")
+                and not _is_cart_edit_prompt(prompt)
+            ):
+                await _ensure_search_evidence(
+                    settings, deps, turn_state, prompt, history_text)
+                await _ensure_menu_evidence(settings, deps, turn_state)
             # WU-9 deterministic guards (success path).
             attempt_text = " ".join(attempt_text_parts)
             if final_text and not emitted_content:
                 attempt_text = (attempt_text + " " + final_text).strip()
             if attempt_deps.last_preview is None and not turn_state.get("added"):
-                pick = _pick_completion_dish(prompt, turn_state)
+                pick = _pick_completion_dish(
+                    prompt, turn_state, history_text,
+                    profile_allergens=deps.user_context.allergens,
+                )
                 if pick is not None and not _has_refusal(attempt_text.lower()):
                     quantity = _prompt_quantity(prompt)
                     yield {
@@ -738,11 +1000,43 @@ async def stream_turn(
                 spec_index += 1
                 transient_retries = 0
                 continue
+            # Round 2 (observed live): provider died AFTER preview_order
+            # succeeded but before final text — the preview exists in the
+            # DB, so surface the approval screen instead of an error.
+            if attempt_deps.last_preview is not None:
+                if not emitted_text:
+                    yield {
+                        "event": "text_delta",
+                        "data": {
+                            "content": (
+                                "Your checkout preview is ready — please "
+                                "review it below and approve to place your "
+                                "order."
+                            )
+                        },
+                    }
+                yield {
+                    "event": "approval_required",
+                    "data": {
+                        "preview": _jsonable(attempt_deps.last_preview),
+                        "usage": final_usage,
+                    },
+                }
+                return
+            # Round 2: provider died after searching but before any menu
+            # -> fetch search + menu evidence deterministically, then complete.
+            if not turn_state.get("dishes_seen"):
+                await _ensure_search_evidence(
+                    settings, deps, turn_state, prompt, history_text)
+                await _ensure_menu_evidence(settings, deps, turn_state)
             # Round 2: provider died AFTER menu evidence exists -> finish
             # the order deterministically (add + preview via MCP) instead
             # of losing the turn. Preview still needs user approval.
             if not turn_state.get("added"):
-                pick = _pick_completion_dish(prompt, turn_state)
+                pick = _pick_completion_dish(
+                    prompt, turn_state, history_text,
+                    profile_allergens=deps.user_context.allergens,
+                )
                 if pick is not None:
                     quantity = _prompt_quantity(prompt)
                     try:

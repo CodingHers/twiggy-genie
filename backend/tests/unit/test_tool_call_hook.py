@@ -228,6 +228,104 @@ def test_hook_tracks_restaurant_eta():
         ctx, search_call, "search_restaurants", {"city": "Bengaluru"}, state=state
     ))
     assert state["restaurant_eta"] == {"R1": 23}
+    assert state["restaurants_seen"][0]["id"] == "R1"
+
+
+def test_wu9_eta_guard_text_when_nothing_within_cap():
+    """Round 2: every safe option exceeds the ETA cap -> deterministic
+    fastest-estimate sentence with closest safe options."""
+    from types import SimpleNamespace
+
+    from twiggy_genie.genie.orchestrator import _guard_texts
+
+    ctx = SimpleNamespace(
+        allergens=frozenset({"peanut"}), diet="veg", default_budget_paise=None,
+    )
+    state = {
+        "dishes_seen": {"D1": {
+            "id": "D1", "name": "Gulab Jamun", "restaurant_id": "R1",
+            "price_paise": 18600, "prep_minutes": 10,
+            "diet_ok": True, "allergen_conflict": False, "allergens": [],
+        }},
+        "restaurant_eta": {"R1": 23},
+    }
+    texts = _guard_texts(
+        "order me icecream under 20 mins", state, ctx, "", settled=False)
+    assert texts and "within 20 minutes" in texts[0]
+    assert "fastest" in texts[0] and "23" in texts[0]
+    assert "Gulab Jamun" in texts[0]
+
+
+def test_bonus_time_context_labels():
+    """Bonus time-of-day: hour ranges map to meal-period labels."""
+    from datetime import datetime
+
+    from twiggy_genie.genie.orchestrator import _time_context
+
+    assert "morning" in _time_context(datetime(2026, 12, 27, 8, 30))
+    assert "afternoon" in _time_context(datetime(2026, 12, 27, 13, 0))
+    assert "evening" in _time_context(datetime(2026, 12, 27, 17, 45))
+    assert "dinner" in _time_context(datetime(2026, 12, 27, 20, 15))
+    assert "late night" in _time_context(datetime(2026, 12, 27, 2, 0))
+
+
+def test_bonus_weather_label_mapping():
+    """Bonus weather: WMO codes map to plain labels, unknown is safe."""
+    from twiggy_genie.genie.orchestrator import _weather_label
+
+    assert _weather_label(0) == "clear sky"
+    assert _weather_label(61) == "light rain"
+    assert _weather_label(95) == "thunderstorms"
+    assert _weather_label(999) == "mixed weather"
+
+
+def test_bonus_profile_context_includes_india_time(monkeypatch):
+    """Bonus: every Genie turn's profile block carries India time."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    import twiggy_genie.genie.orchestrator as orch
+
+    monkeypatch.setattr(
+        orch, "_india_now",
+        lambda: datetime(2026, 12, 27, 17, 45, tzinfo=timezone.utc),
+    )
+    ctx = SimpleNamespace(
+        diet="veg", allergens=frozenset({"peanut"}), city="Bengaluru",
+        default_budget_paise=50000, address_line=None,
+    )
+    deps = SimpleNamespace(user_context=ctx)
+    block = orch._profile_context(deps)
+    assert "05:45 PM" in block
+    assert "evening" in block
+
+
+def test_wu9_picker_resolves_ordinal_followup_from_history():
+    """Live-observed: turn-2 "add the first one" must complete with the
+    first listed dish from the previous assistant reply."""
+    from twiggy_genie.genie.orchestrator import _pick_completion_dish
+
+    def dish(did, name, price):
+        return {
+            "id": did, "name": name, "restaurant_id": "R9",
+            "price_paise": price, "prep_minutes": 10,
+            "diet_ok": True, "allergen_conflict": False, "allergens": [],
+        }
+
+    state = {"dishes_seen": {
+        "D1": dish("D1", "Gulab Jamun", 18700),
+        "D2": dish("D2", "Fruit Custard", 12400),
+        "D3": dish("D3", "Rasmalai", 15600),
+    }}
+    history = (
+        "dessert options:\n- Gulab Jamun — ₹187\n"
+        "- Fruit Custard — ₹124\n- Rasmalai — ₹156\n"
+        "Would you like to order one of these instead?"
+    )
+    pick = _pick_completion_dish("add the first one", state, history)
+    assert pick is not None and pick["id"] == "D1"
+    pick2 = _pick_completion_dish("add the second one", state, history)
+    assert pick2 is not None and pick2["id"] == "D2"
 
 
 def test_hook_captures_preview():

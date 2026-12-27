@@ -36,7 +36,10 @@ asks. Rules you must follow:
   single best restaurant and call get_menu once for it; call get_menu
   for another restaurant only if the user asks to compare or change.
   If a filtered search returns nothing, retry once without the cuisine
-  filter rather than repeating the same search.
+  filter rather than repeating the same search. The same applies to
+  max_eta_minutes: if it filters everything out, search again without
+  it, view a menu, and tell the user the fastest estimated time instead
+  of refusing.
 - If the user states any budget or maximum (for example "under 300"),
   pass it to preview_order as max_total_paise (rupees x 100) so the
   preview itself enforces that maximum.
@@ -93,8 +96,19 @@ asks. Rules you must follow:
   exactly one question. Quote a delivery time only when a tool returned
   one for that restaurant, and call it an estimate ("estimated ~25
   min"). Never mention tool names or internal steps in your reply text.
-- You may receive requests in English or Hinglish; reply in the
-  user's language."""
+- You may receive requests in English or Hinglish (Roman-script Hindi
+  mixed with English, e.g. "mujhe kuch teekha chahiye, 300 ke andar,
+  peanut nahi"). Understand them fully and reply in the SAME language
+  and script the user used.
+- The profile block includes the current India time and sometimes the
+  weather near the user's city. For vague or time-based requests, bias
+  your cuisine choice by time of day (morning -> South Indian breakfast
+  items, afternoon -> North Indian / Healthy / Biryani, evening ->
+  Street Food snacks, dinner -> Biryani / North Indian, late night ->
+  Chinese / Street Food) and by weather (rain or cold -> hot main
+  courses; hot -> light Healthy options). You may mention the time or
+  weather in one short phrase. Never invent a time or weather beyond
+  what the profile block states."""
 
 
 class ModelNotConfigured(RuntimeError):
@@ -205,9 +219,15 @@ def _track_result(state: dict, name: str, result) -> None:
         )
         if isinstance(rows, list):
             etas = state.setdefault("restaurant_eta", {})
+            seen_restaurants = state.setdefault("restaurants_seen", [])
+            seen_ids = {r.get("id") for r in seen_restaurants}
             for row in rows:
-                if isinstance(row, dict) and row.get("id") and row.get("eta_minutes"):
-                    etas[row["id"]] = row["eta_minutes"]
+                if isinstance(row, dict) and row.get("id"):
+                    if row.get("eta_minutes"):
+                        etas[row["id"]] = row["eta_minutes"]
+                    if row["id"] not in seen_ids:
+                        seen_restaurants.append(row)
+                        seen_ids.add(row["id"])
     elif name == "view_cart" and isinstance(value, dict):
         state["view_cart_empty"] = not value.get("items")
     elif name == "add_to_cart":
