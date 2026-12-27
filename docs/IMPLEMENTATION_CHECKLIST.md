@@ -79,6 +79,10 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
   hardened fallback gate (DEC-021) — Done: Scenario A rerun PASS (19.0s,
   via Groq fallback after late Gemini 503; gate bypass found in log
   review and fixed). Commit pending its own approval
+- [x] WU-2D: fast failover — per-attempt budgets, first-event deadline,
+  read-only-aware gate, LLM_THINKING passthrough (DEC-022) — Done +
+  verified (131 tests; commit pending its own approval). Live model
+  A/B follows under separate approval
 - [ ] WU-3: Argon2 password signup/login + browser session/CSRF/CORS
   (Phase 3C; argon2-cffi install + migration 0004, separate approvals) — Pending
 - [ ] WU-4: REST cart/order reads + Genie cart-edit wrappers, real

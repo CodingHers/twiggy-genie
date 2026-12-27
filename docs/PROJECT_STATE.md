@@ -135,6 +135,16 @@ owner decision — repo still has 0 commits.
   whole-backend grep; terminal SSE events now carry additive `usage`.
   Verified offline with dummy keys: **124 passed** (95 unit + 29
   integration). Zero live API calls; owner adds real keys next (WU-2B).
+- WU-2D (DEC-022): fast failover — per-attempt budgets (primary 30s +
+  12s first-event deadline, fallback gets the remainder of 90s),
+  optional `LLM_THINKING` passthrough for Google models, and a
+  read-only-aware fallback gate (blocked only by mutating tools,
+  streamed text, or sourceless counter/usage signals). Offline spike
+  first verified Helium/Flash-Lite construct in pinned PydanticAI 2.84
+  (Helium profile incl. MINIMAL present). Verified: **131 passed**
+  (100 unit + 31 integration). No live calls in this unit; Gemini-first
+  retained, Groq stays fallback (two-account Groq pooling rejected —
+  explicitly prohibited by Groq's AUP, verified 2026-12-27).
 
 ### Test commands and observed results (2026-12-26, local)
 
@@ -238,13 +248,13 @@ owner decision — repo still has 0 commits.
 
 ## Tests
 
-- Unit: 98 passed (incl. DEC-018 key-wiring and DEC-021 hook-counter
-  tests). Integration: 30 passed (incl. WU-1 tests, SSE usage, and the
-  DEC-021 no-fallback-after-execution regression). Total backend:
-  **128 passed** (`uv run pytest tests/unit tests/integration -q`,
-  2026-12-27). Live smoke (WU-2B + WU-2C rerun, not part of the suite):
-  9/10 then Scenario A 3/3 — see EVALUATION_REPORT.md. Contract/
-  evaluation suites: no tests yet. Frontend: no tests, build not re-run.
+- Unit: 100 passed (incl. DEC-018/021/022 key, hook, thinking tests).
+  Integration: 31 passed (incl. WU-1 tests, SSE usage, DEC-021/022 gate
+  regressions both ways). Total backend: **131 passed**
+  (`uv run pytest tests/unit tests/integration -q`, 2026-12-27). Live
+  smoke (WU-2B + WU-2C rerun, not part of the suite): 9/10 then A 3/3 —
+  see EVALUATION_REPORT.md. Contract/evaluation suites: no tests yet.
+  Frontend: no tests, build not re-run.
 
 ## Blockers / risks
 
@@ -300,15 +310,14 @@ WU-2B live smoke done 2026-12-27 (9/10 checks; Scenario A failed on
 timeouts/429s — see EVALUATION_REPORT.md). WU-2A committed as `84ab9d8`;
 WU-2B script + docs awaiting their own commit approval.
 
-WU-2C applied (DEC-021), verified at 128 tests, awaiting commit
-approval. Next proposed work unit: **Helium spike** (owner-raised;
-`gemini-helium` verified to exist/stable/free in official docs):
-offline PydanticAI 2.84 construction check first (no cost), and only
-if that passes, one env-only live Scenario A run
-(`LLM_MODEL=gemini-helium`) under its own approval — adopt only if it
-beats the WU-2C Flash baseline on latency with equal tool precision,
-keeping Groq as fallback. Password signup/login (Argon2) remains
-WU-3 / Phase 3C (DEC-008, DEC-019).
+WU-2D applied (DEC-022), verified at 131 tests, awaiting commit
+approval. Next proposed work unit: **live A/B on Scenario A** (env-only
+switches, separate approval): current `gemini-3.8-flash` baseline vs
+`gemini-helium` with `LLM_THINKING=minimal` (and optionally
+`gemini-3.5-flash-lite` with `LLM_THINKING=medium`) — adopt a candidate
+as primary only if it completes without fallback, with correct tool
+calls, faster than baseline; Groq stays fallback regardless. Password
+signup/login (Argon2) remains WU-3 / Phase 3C (DEC-008, DEC-019).
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

@@ -49,6 +49,17 @@ def test_provider_key_settings_parse_and_mask(monkeypatch):
     assert "dummy-groq-key" not in repr(settings.groq_api_key)
 
 
+def test_fast_failover_defaults_and_thinking_env(monkeypatch):
+    # DEC-022 defaults: 30s primary budget, 12s first-event deadline.
+    monkeypatch.setenv("DATABASE_URL", DUMMY_URL)
+    monkeypatch.setenv("LLM_THINKING", "minimal")
+    settings = Settings(_env_file=None)
+    assert settings.genie_primary_timeout_seconds == 30.0
+    assert settings.genie_first_event_timeout_seconds == 12.0
+    assert settings.genie_turn_timeout_seconds == 90.0
+    assert settings.llm_thinking == "minimal"
+
+
 def test_provider_keys_default_to_none(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", DUMMY_URL)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)

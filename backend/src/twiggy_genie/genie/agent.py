@@ -80,6 +80,7 @@ async def _process_tool_call(ctx, call_tool, name: str, tool_args: dict, *, stat
     deps.tools_executed += 1
     if state is not None:
         state["tools_executed"] = state.get("tools_executed", 0) + 1
+        state.setdefault("tool_names", []).append(name)
     try:
         result = await asyncio.wait_for(
             call_tool(name, validated), timeout=deps.tool_timeout_seconds
@@ -104,7 +105,9 @@ def make_toolset(mcp_url: str, tool_timeout_seconds: float, state=None) -> MCPTo
     )
 
 
-def build_agent(model, mcp_url: str, tool_timeout_seconds: float, state=None) -> Agent:
+def build_agent(
+    model, mcp_url: str, tool_timeout_seconds: float, state=None, model_settings=None
+) -> Agent:
     toolset = make_toolset(mcp_url, tool_timeout_seconds, state=state)
     return Agent(
         model,
@@ -112,6 +115,7 @@ def build_agent(model, mcp_url: str, tool_timeout_seconds: float, state=None) ->
         instructions=SYSTEM_PROMPT,
         toolsets=[toolset],
         retries=0,
+        model_settings=model_settings,
     )
 
 
@@ -155,7 +159,20 @@ def build_model(spec, settings):
         from pydantic_ai.models.google import GoogleModel
         from pydantic_ai.providers.google import GoogleProvider
 
-        return GoogleModel(model_name, provider=GoogleProvider(api_key=key))
+        model_settings = None
+        thinking = (getattr(settings, "llm_thinking", None) or "").strip().lower()
+        if thinking:
+            if thinking not in ("minimal", "low", "medium", "high", "xhigh"):
+                raise ModelNotConfigured(
+                    "invalid LLM_THINKING value: expected "
+                    "minimal|low|medium|high|xhigh"
+                )
+            model_settings = {"thinking": thinking}
+        return GoogleModel(
+            model_name,
+            provider=GoogleProvider(api_key=key),
+            settings=model_settings,
+        )
     if provider_name == "groq":
         key = settings.groq_api_key
         if key is None and not _env_present("GROQ_API_KEY"):

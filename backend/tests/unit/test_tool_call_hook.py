@@ -27,6 +27,7 @@ def test_hook_increments_state_and_deps_counters():
     )
     assert result == "ok"
     assert state["tools_executed"] == 1
+    assert state["tool_names"] == ["search_restaurants"]
     assert deps.tools_executed == 1
 
 

@@ -55,6 +55,21 @@ def test_missing_keys_raise_not_configured(monkeypatch):
         build_model("groq:openai/gpt-oss-120b", settings)
 
 
+def test_google_thinking_setting_applies_and_validates(monkeypatch):
+    from pydantic_ai.models.google import GoogleModel
+
+    settings = _settings(
+        monkeypatch, google_api_key="dummy-google-key", llm_thinking="minimal"
+    )
+    model = build_model("google:gemini-helium", settings)
+    assert isinstance(model, GoogleModel)
+    bad = _settings(
+        monkeypatch, google_api_key="dummy-google-key", llm_thinking="turbo"
+    )
+    with pytest.raises(ModelNotConfigured, match="LLM_THINKING"):
+        build_model("google:gemini-helium", bad)
+
+
 def test_unknown_provider_and_non_string_specs_pass_through(monkeypatch):
     settings = _settings(monkeypatch)
     assert build_model("openai:gpt-example", settings) == "openai:gpt-example"

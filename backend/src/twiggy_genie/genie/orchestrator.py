@@ -3,12 +3,13 @@
 stream_turn yields typed event dicts: message_start, text_delta,
 tool_call_started, tool_call_completed, approval_required,
 message_complete, error. Provider fallback (Gemini -> Groq) retries
-only when no tool has executed yet and nothing user-visible beyond
-message_start has been emitted -- a retry after side effects could
-duplicate cart mutations, so it never happens.
+only when no mutating tool has executed and no answer text has been
+emitted yet (DEC-022); a retry after a cart mutation could duplicate
+it, so it never happens. Read-only tools and previews may safely redo.
 """
 
 import dataclasses
+import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime
@@ -140,20 +141,32 @@ async def stream_turn(
         return
 
     emitted_content = False
+    emitted_text = False
+    turn_started = time.monotonic()
     last_error: Exception | None = None
     for attempt_index, spec in enumerate(specs):
         attempt_deps = _fresh_deps(deps)
-        # DEC-021: orchestrator-owned execution counter, incremented by
-        # the toolset hook itself (see agent._process_tool_call). The
-        # fallback gate must not rely on deps identity or on stream
+        # DEC-021/DEC-022: orchestrator-owned execution record,
+        # incremented by the toolset hook itself (agent._process_tool_call).
+        # The fallback gate must not rely on deps identity or on stream
         # events having been consumed before a provider error.
-        attempt_state: dict = {"tools_executed": 0}
+        attempt_state: dict = {"tools_executed": 0, "tool_names": []}
+        # DEC-022 fast failover: primary attempt (when a fallback exists)
+        # gets a short whole-run budget, a first-event deadline, and no
+        # SDK retries; the fallback attempt gets the remaining budget.
+        model_settings = None
+        if attempt_index == 0 and len(specs) > 1:
+            model_settings = {
+                "first_event_timeout": settings.genie_first_event_timeout_seconds,
+                "max_retries": 0,
+            }
         try:
             agent = build_agent(
                 build_model(spec, settings),
                 settings.mcp_url,
                 settings.genie_tool_timeout_seconds,
                 state=attempt_state,
+                model_settings=model_settings,
             )
         except ModelNotConfigured as exc:
             yield {"event": "error", "data": {"code": "model_not_configured",
@@ -162,6 +175,15 @@ async def stream_turn(
         final_text: str | None = None
         final_usage: dict | None = None
         stream_handle = None
+        total_budget = settings.genie_turn_timeout_seconds
+        if attempt_index == 0 and len(specs) > 1:
+            attempt_timeout = min(
+                settings.genie_primary_timeout_seconds, total_budget
+            )
+        else:
+            attempt_timeout = max(
+                total_budget - (time.monotonic() - turn_started), 5.0
+            )
         try:
             stream_handle = agent.run_stream_events(
                 prompt,
@@ -171,7 +193,7 @@ async def stream_turn(
                     tool_calls_limit=settings.genie_max_tool_steps,
                     request_limit=settings.genie_max_tool_steps + 2,
                 ),
-                timeout=settings.genie_turn_timeout_seconds,
+                timeout=attempt_timeout,
             )
             async with stream_handle as events:
                 async for event in events:
@@ -182,6 +204,7 @@ async def stream_turn(
                         text = event.delta.content_delta
                         if text:
                             emitted_content = True
+                            emitted_text = True
                             yield {"event": "text_delta", "data": {"content": text}}
                     elif kind == "function_tool_call":
                         part = event.part
@@ -232,13 +255,20 @@ async def stream_turn(
                         error_type=type(exc).__name__, error=str(exc))
             if final_usage is None and stream_handle is not None:
                 final_usage = _handle_usage(stream_handle)
-            can_fallback = (
-                attempt_index + 1 < len(specs)
-                and attempt_state["tools_executed"] == 0
-                and attempt_deps.tools_executed == 0
-                and (final_usage or {}).get("tool_calls", 0) == 0
-                and not emitted_content
+            # DEC-022 refined gate: redoing read-only tools (search,
+            # menu, view cart, track) or a preview (a fresh preview
+            # invalidates the old one) is safe; a mutating add/cancel or
+            # already-streamed answer text blocks fallback. Any counter
+            # signal without tool names also blocks (defensive).
+            tool_names = attempt_state.get("tool_names", [])
+            usage_tool_calls = (final_usage or {}).get("tool_calls", 0)
+            blocked = (
+                emitted_text
+                or bool(set(tool_names) & {"add_to_cart", "cancel_order"})
+                or (attempt_deps.tools_executed > 0 and not tool_names)
+                or (usage_tool_calls > 0 and not tool_names)
             )
+            can_fallback = attempt_index + 1 < len(specs) and not blocked
             if can_fallback:
                 continue
             code = "provider_error"

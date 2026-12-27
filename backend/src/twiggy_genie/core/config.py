@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     # where free-tier Gemini timed out mid-turn on large tool contexts.
     # Still a hard bound per attempt; tool timeouts stay at 8s.
     genie_turn_timeout_seconds: float = 90.0
+    # DEC-022 (WU-2D): fast failover — the primary attempt gets a short
+    # budget plus a first-event deadline; the fallback gets the remainder
+    # of the turn budget. Optional unified thinking effort for Google
+    # models (minimal|low|medium|high|xhigh) via LLM_THINKING.
+    genie_primary_timeout_seconds: float = 30.0
+    genie_first_event_timeout_seconds: float = 12.0
+    llm_thinking: str | None = None
     confirmation_ttl_minutes: int = 5  # DEC-006 working assumption, not contract
 
     # Order simulator (Phase 5, DEC-010 working assumptions, not contract).

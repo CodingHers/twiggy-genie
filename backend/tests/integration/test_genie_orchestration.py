@@ -288,8 +288,8 @@ def test_no_fallback_after_tool_execution():
             def _fail_fn(messages, info):
                 if _step(messages) == 0:
                     return ModelResponse(parts=[ToolCallPart(
-                        tool_name="search_restaurants",
-                        args={"city": "Bengaluru"},
+                        tool_name="add_to_cart",
+                        args={"dish_id": D0001, "quantity": 1},
                     )])
                 raise RuntimeError("provider blew up after tool executed")
 
@@ -297,8 +297,10 @@ def test_no_fallback_after_tool_execution():
                 if _step(messages) == 0:
                     yield {
                         0: DeltaToolCall(
-                            name="search_restaurants",
-                            json_args=json.dumps({"city": "Bengaluru"}),
+                            name="add_to_cart",
+                            json_args=json.dumps(
+                                {"dish_id": D0001, "quantity": 1}
+                            ),
                             tool_call_id="call-0",
                         )
                     }
@@ -346,6 +348,92 @@ def test_no_fallback_after_tool_execution():
                 "fallback model ran after a tool already executed"
             )
             assert events[-1]["event"] == "error"
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_fallback_allowed_after_readonly_tools():
+    """DEC-022: read-only tool execution does not block fast failover."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(token=token, user_context=ctx)
+
+            def _step(messages) -> int:
+                return sum(
+                    1
+                    for message in messages
+                    for part in getattr(message, "parts", [])
+                    if isinstance(part, ToolReturnPart)
+                )
+
+            def _fail_fn(messages, info):
+                if _step(messages) == 0:
+                    return ModelResponse(parts=[ToolCallPart(
+                        tool_name="search_restaurants",
+                        args={"city": "Bengaluru"},
+                    )])
+                raise RuntimeError("provider blew up after read-only tool")
+
+            async def _fail_stream(messages, info):
+                if _step(messages) == 0:
+                    yield {
+                        0: DeltaToolCall(
+                            name="search_restaurants",
+                            json_args=json.dumps({"city": "Bengaluru"}),
+                            tool_call_id="call-0",
+                        )
+                    }
+                else:
+                    raise RuntimeError("provider blew up after read-only tool")
+
+            failing = FunctionModel(_fail_fn, stream_function=_fail_stream)
+            fallback_calls: list[str] = []
+
+            def _ok_fn(messages, info):
+                fallback_calls.append("fn")
+                return ModelResponse(parts=[TextPart(content="fallback ran")])
+
+            async def _ok_stream(messages, info):
+                fallback_calls.append("stream")
+                yield "fallback ran"
+
+            good = FunctionModel(_ok_fn, stream_function=_ok_stream)
+
+            import twiggy_genie.genie.orchestrator as orch
+
+            original_build_model = orch.build_model
+
+            def _fake_build_model(spec, settings):
+                return failing if spec == "google:primary" else good
+
+            orch.build_model = _fake_build_model
+            try:
+                settings = get_settings().model_copy(update={
+                    "llm_provider": "google",
+                    "llm_model": "primary",
+                    "llm_fallback_provider": "groq",
+                    "llm_fallback_model": "fallback",
+                    "mcp_url": mcp_url,
+                })
+                events = []
+                async for event in stream_turn(
+                    deps, "search then fail", [], settings=settings
+                ):
+                    events.append(event)
+            finally:
+                orch.build_model = original_build_model
+
+            assert fallback_calls, "fallback should run after read-only tools"
+            assert events[-1]["event"] == "message_complete"
+            assert not any(e["event"] == "error" for e in events)
         finally:
             server.should_exit = True
             await task
