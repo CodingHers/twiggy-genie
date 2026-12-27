@@ -83,6 +83,15 @@ Dated decision records. Evidence labels: Verified / Approved / Working assumptio
 - **Decision:** Proceed on the problem statement + supplied datasets as the authoritative available requirements. Tool names/count, `/mcp` path, eval-token shape, and the 15-task trap categories are requirements; DEC-002/005/006/009/010/011/012 details beyond those (exact tool argument/result schemas, TTL, fees=0, cancel states, simulator timings, high-value ack surface) remain labelled working assumptions, never promoted to verified requirements. Do not invent evaluator-required fields; freeze MCP schemas in Phase 6 as our documented contract and test them as such.
 - **Consequences:** Evaluation reporting (Phase 9) must state this boundary explicitly. If an organizer schema document is later added to the repo, Phase 6 contracts must be reconciled against it before deployment.
 
+## DEC-015 — Genie: PydanticAI, Gemini primary / Groq fallback
+
+- **Status:** Approved by owner, 2026-12-27 (framework + providers; overrides the spike recommendation for a minimal OpenAI-SDK adapter).
+- **Context:** Phase 7A spike (DocsExplorer + installed-package checks) compared a minimal OpenAI-SDK adapter vs PydanticAI. Recommendation was the minimal adapter (preserves the verified `mcp` client exactly, no new dependency). Owner chose PydanticAI with Gemini primary and Groq fallback.
+- **Decision:** Use `pydantic-ai-slim[google,groq,mcp]==2.84.0` pinned (full `pydantic-ai==2.84.0` requires `openai>=3.70`, conflicting with the locked `openai>=2,<3`; slim with only the needed extras resolves cleanly on Python 3.14). Model specs are env-driven (`google:<model>` primary, `groq:<model>` fallback via `LLM_FALLBACK_*`); exact model IDs are verified at live-smoke time, not guessed here. Fallback retries a turn only when no tool has executed and nothing user-visible was emitted — never after side effects.
+- **Boundary consequences:** model tool calls go through PydanticAI's `MCPToolset` (FastMCP client, URL transport only, per-run auth function from deps, policy hook in `genie/policy.py`); the fixed placement call after UI approval uses the already-verified official `mcp` client (`genie/mcp_client.py`). Two client stacks are documented and deliberate; in-process/stdio/cached-tools modes are banned by construction (URL-only toolset).
+- **Keys:** `GEMINI_API_KEY` / `GROQ_API_KEY` (names only here) live exclusively in gitignored `backend/.env`; no live calls in Phase 7B. Live smoke (7C) needs owner to set them locally.
+- **Consequences:** Fake-model deterministic tests prove the loop/policy/consent gate without a key. Live provider behaviour (real Gemini/Groq tool calling, streaming shapes) remains unverified until 7C.
+
 ## DEC-014 — MCP SDK 2.4.1 integration: gateway, auth verifier, tool contracts
 
 - **Status:** Approved scope 2026-12-27 (Phase 6 proposal); verified against installed `mcp` 2.4.1 + official v2.4.1 docs (DocsExplorer/Context7, cross-checked locally).

@@ -26,6 +26,16 @@ class Settings(BaseSettings):
     # must set these to the public MCP origin at deployment time.
     mcp_issuer_url: str = "http://127.0.0.1:8000"
     mcp_resource_url: str = "http://127.0.0.1:8000/mcp"
+
+    # Genie orchestration (Phase 7, DEC-015). Provider/model are env-driven;
+    # e.g. primary google:<gemini model>, fallback groq:<groq model>.
+    # Keys live only in gitignored .env (names: GEMINI_API_KEY, GROQ_API_KEY).
+    llm_fallback_provider: str | None = None
+    llm_fallback_model: str | None = None
+    mcp_url: str = "http://127.0.0.1:8000/mcp"
+    genie_max_tool_steps: int = 6
+    genie_tool_timeout_seconds: float = 8.0
+    genie_turn_timeout_seconds: float = 30.0
     confirmation_ttl_minutes: int = 5  # DEC-006 working assumption, not contract
 
     # Order simulator (Phase 5, DEC-010 working assumptions, not contract).

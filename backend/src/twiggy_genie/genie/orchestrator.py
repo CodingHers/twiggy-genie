@@ -1,0 +1,180 @@
+"""Bounded turn orchestration over PydanticAI (DEC-015).
+
+stream_turn yields typed event dicts: message_start, text_delta,
+tool_call_started, tool_call_completed, approval_required,
+message_complete, error. Provider fallback (Gemini -> Groq) retries
+only when no tool has executed yet and nothing user-visible beyond
+message_start has been emitted -- a retry after side effects could
+duplicate cart mutations, so it never happens.
+"""
+
+import dataclasses
+import uuid
+from collections.abc import AsyncIterator
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+import structlog
+from pydantic_ai import UsageLimits
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    PartDeltaEvent,
+    TextPart,
+    TextPartDelta,
+    UserPromptPart,
+)
+
+from twiggy_genie.core.config import get_settings
+from twiggy_genie.genie.agent import ModelNotConfigured, build_agent, model_specs
+from twiggy_genie.genie.deps import GenieDeps
+
+log = structlog.get_logger(__name__)
+
+
+def _jsonable(value: Any, depth: int = 0) -> Any:
+    if depth > 4:
+        return "..."
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (datetime, uuid.UUID)):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v, depth + 1) for v in value]
+    if hasattr(value, "model_dump"):
+        return _jsonable(value.model_dump(mode="json"), depth + 1)
+    if dataclasses.is_dataclass(value):
+        return _jsonable(dataclasses.asdict(value), depth + 1)
+    text = str(value)
+    return text[:2000]
+
+
+def _history_messages(history: list[dict] | None):
+    messages = []
+    for item in history or []:
+        role, content = item.get("role"), item.get("content", "")
+        if role == "user":
+            messages.append(ModelRequest(parts=[UserPromptPart(content=content)]))
+        elif role == "assistant":
+            messages.append(ModelResponse(parts=[TextPart(content=content)]))
+    return messages or None
+
+
+def _fresh_deps(base: GenieDeps) -> GenieDeps:
+    return GenieDeps(
+        token=base.token,
+        user_context=base.user_context,
+        tool_timeout_seconds=base.tool_timeout_seconds,
+    )
+
+
+async def stream_turn(
+    deps: GenieDeps,
+    prompt: str,
+    history: list[dict] | None = None,
+    *,
+    model=None,
+    settings=None,
+) -> AsyncIterator[dict]:
+    """Run one bounded turn. `model` injects a model instance (tests)."""
+    settings = settings or get_settings()
+    specs = [model] if model is not None else model_specs(settings)
+    yield {"event": "message_start", "data": {}}
+    if not specs:
+        yield {"event": "error", "data": {"code": "model_not_configured",
+                                          "message": "no LLM provider configured"}}
+        return
+
+    emitted_content = False
+    last_error: Exception | None = None
+    for attempt_index, spec in enumerate(specs):
+        attempt_deps = _fresh_deps(deps)
+        try:
+            agent = build_agent(
+                spec, settings.mcp_url, settings.genie_tool_timeout_seconds
+            )
+        except ModelNotConfigured as exc:
+            yield {"event": "error", "data": {"code": "model_not_configured",
+                                              "message": str(exc)}}
+            return
+        final_text: str | None = None
+        try:
+            async with agent.run_stream_events(
+                prompt,
+                deps=attempt_deps,
+                message_history=_history_messages(history),
+                usage_limits=UsageLimits(
+                    tool_calls_limit=settings.genie_max_tool_steps,
+                    request_limit=settings.genie_max_tool_steps + 2,
+                ),
+                timeout=settings.genie_turn_timeout_seconds,
+            ) as events:
+                async for event in events:
+                    kind = getattr(event, "event_kind", "")
+                    if kind == "part_delta" and isinstance(
+                        getattr(event, "delta", None), TextPartDelta
+                    ):
+                        text = event.delta.content_delta
+                        if text:
+                            emitted_content = True
+                            yield {"event": "text_delta", "data": {"content": text}}
+                    elif kind == "function_tool_call":
+                        part = event.part
+                        emitted_content = True
+                        yield {
+                            "event": "tool_call_started",
+                            "data": {
+                                "tool_name": part.tool_name,
+                                "tool_call_id": part.tool_call_id,
+                                "args": _jsonable(part.args),
+                            },
+                        }
+                    elif kind == "function_tool_result":
+                        part = event.part
+                        emitted_content = True
+                        yield {
+                            "event": "tool_call_completed",
+                            "data": {
+                                "tool_name": getattr(part, "tool_name", None),
+                                "tool_call_id": part.tool_call_id,
+                                "content": _jsonable(part.content),
+                            },
+                        }
+                    elif kind == "agent_run_result":
+                        output = event.result.output
+                        final_text = output if isinstance(output, str) else None
+            # attempt finished without raising
+            if final_text and not emitted_content:
+                yield {"event": "text_delta", "data": {"content": final_text}}
+            if attempt_deps.last_preview is not None:
+                yield {
+                    "event": "approval_required",
+                    "data": {"preview": _jsonable(attempt_deps.last_preview)},
+                }
+            else:
+                yield {"event": "message_complete", "data": {}}
+            return
+        except Exception as exc:  # provider/transport/usage errors
+            last_error = exc
+            log.warning("genie_turn_failed", attempt=attempt_index,
+                        error_type=type(exc).__name__, error=str(exc))
+            can_fallback = (
+                attempt_index + 1 < len(specs)
+                and attempt_deps.tools_executed == 0
+                and not emitted_content
+            )
+            if can_fallback:
+                continue
+            code = "provider_error"
+            if type(exc).__name__ == "UsageLimitExceeded":
+                code = "tool_step_limit"
+            yield {"event": "error", "data": {"code": code,
+                                              "message": "model provider error"}}
+            return
+    yield {"event": "error", "data": {"code": "provider_error",
+                                      "message": "model provider error"}}

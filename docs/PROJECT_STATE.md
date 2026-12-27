@@ -93,6 +93,16 @@ owner decision — repo still has 0 commits.
   still advances one step, full chain to DELIVERED with 5 history rows,
   cancelled orders never advance, concurrent ticks create no duplicate
   history, persisted state survives engine reset (restart recovery).
+- Phase 7B: Genie orchestration on PydanticAI (DEC-015, slim
+  `[google,groq,mcp]==2.84.0`): per-run `MCPToolset` with auth-function
+  tokens, policy hook (7-tool model allowlist excluding `place_order`,
+  strict args, 8s tool timeout, preview capture), bounded loop
+  (6 steps / 30s turn, Gemini→Groq fallback only before any tool
+  execution), SSE `POST /api/chat`, approve/place routes (placement via
+  fixed official-client MCP call after UI approval). Verified with
+  scripted FunctionModel over the real MCP server: flow stops at
+  `approval_required`, model place attempts rejected, allergen trap
+  leaves no cart items. Live provider behaviour unverified (no key used).
 - Phase 6: remote MCP server at `/mcp` (SDK `mcp` 2.4.1 `MCPServer`,
   stateless Streamable HTTP via per-lifespan `McpGateway` — SDK session
   manager is run-once per instance, spike-verified). `DbTokenVerifier`
@@ -159,14 +169,20 @@ owner decision — repo still has 0 commits.
   → **90 passed** (67 unit + 23 integration incl. 3 real-HTTP MCP tests).
   Two spike bugs found+fixed: run-once session manager (gateway) and
   missing-await class issues were not present here; gateway was the fix.
+- Phase 7B (2026-12-27): `uv add --no-sync pydantic-ai-slim[google,groq,mcp]==2.84.0`
+  resolved cleanly (full bundle conflicts with locked openai<3; slim avoids it);
+  `uv run pytest tests/unit tests/integration -q` → **108 passed**
+  (82 unit + 26 integration incl. 3 Genie orchestration tests).
+  Bugs found+fixed: FunctionModel needs `stream_function` for streamed runs.
 
 ## Implemented but not verified
 
-- `Dish`/`Restaurant`/`User`/`UserProfile` schema is migrated and the
-  catalogue is seeded in the local dev DB, but no model behaviour beyond
-  schema/seeder has been exercised (no services use these models yet).
-- MCP SDK 2.4.1 is locked but its auth/stateless HTTP APIs are unverified
-  against current official docs (OQ-13/OQ-14).
+- Live Gemini/Groq behaviour (tool calling, streaming shapes, exact
+  model IDs) is unverified — Phase 7B used scripted fake models only;
+  no API key has been used yet (DEC-015, Phase 7C live smoke pending
+  owner-provided backend/.env keys).
+- MCP Inspector independent verification of `/mcp` is still pending
+  (own-client HTTP tests are the primary evidence, DEC-014).
 - Neon (deployment DB) is not provisioned; pooled-vs-direct endpoint and
   SSL requirements are unverified until the deployment phase.
 
@@ -175,18 +191,19 @@ owner decision — repo still has 0 commits.
 - Password signup/login (deferred, DEC-008 Phase 3C decision). Token auth
   is migration-backed (`0002` applied locally) and DB-verified (3B);
   browser session cookies/CSRF for the React UI remain Phase 8 design.
-- Genie agent (Phase 7), REST/UI routes for commerce/SSE (Phase 8).
-  MCP server/tools exist and are HTTP-verified (Phase 6, DEC-014);
-  REST exposes only auth/profile/health besides `/mcp`.
-- REST surface beyond health/readiness/profile/auth, SSE, React product UI (still the
-  Vite counter template), evaluation harness (0/40 intents run), deployment.
+- Live Genie provider smoke (7C) and React UI (Phase 8). Genie backend,
+  MCP server/tools, and REST auth/profile/catalogue-adjacent routes
+  exist and are verified (Phases 6–7B); commerce REST reads beyond
+  chat/approve/place remain Phase 8 design.
+- React product UI (still the Vite counter template), evaluation harness
+  (0/40 intents run), deployment.
 
 ## Tests
 
-- Unit: 67 passed. Integration: 23 passed (20 through Phase 5 +
-  `test_mcp_server.py` 3 real-HTTP MCP tests). Contract/evaluation suites:
-  no tests yet (MCP contract coverage lives in the MCP integration tests
-  for now). Frontend: no tests, build not re-run in Phase 1A–6.
+- Unit: 82 passed (67 through Phase 6 + 15 Genie policy tests).
+  Integration: 26 passed (23 through Phase 6 + 3 Genie orchestration
+  tests with scripted FunctionModel over real MCP HTTP). Contract/
+  evaluation suites: no tests yet. Frontend: no tests, build not re-run.
 
 ## Blockers / risks
 
@@ -194,14 +211,16 @@ owner decision — repo still has 0 commits.
   in the problem statement (OQ-02); static scaffold token must be replaced.
 - B5/B7: fees/taxes, confirmation TTL, cancellation cutoff are working
   assumptions only (DEC-006), not evaluator-verified.
-- B8: LLM provider/orchestration unselected pending verified spike (OQ-15).
+- B8: LLM provider selected (DEC-015: PydanticAI, Gemini primary/Groq
+  fallback); live behaviour + exact model IDs unverified until 7C smoke
+  with owner-provided keys in backend/.env (prompt owner then).
 - Local dev PostgreSQL is configured and migration-verified
   (Postgres.app 19, `twiggy_genie_dev`); Neon is deferred to deployment.
   `ARRAY` columns require PostgreSQL (SQLite cannot be used for those
   models).
-- Repo has 1 commit (`571ca43`, Phases 0–5); Phase 6 + docs changes are
-  uncommitted pending Commit #2 approval. GitHub-public and deployment
-  requirements are unmet. MCP Inspector independent verification pending.
+- Repo has 2 commits pushed to public `CodingHers/twiggy-genie`
+  (`571ca43`, `5f4e0b0`); Phase 7B changes uncommitted pending Commit #3
+  approval. Deployment requirements are unmet. MCP Inspector pending.
 - Stray duplicate file `backend/src/twiggy_genie/db/models/Untitled`
   (byte-identical to `dish.py`) still present — removal needs its own patch.
 
@@ -222,12 +241,13 @@ owner's working-tree `opencode.jsonc` also dropped Commit #1's
 searxng/context7 allows, edit-secret denies, and websearch deny —
 restoration is a separate proposed patch, not silently reverted.
 
-Phase 6 done (DEC-014, Rev 7): MCP server verified over real HTTP with
-our own client (90 tests). Next: Commit #2 proposal at Phase 6 exit
-(docs reconciliation + Phase 6 files, excluding `references/`/`Untitled`/
-`.opencode` decisions as approved), then Phase 7 proposal (Genie provider
-spike first). Password signup/login remains a Phase 3C decision
-(DEC-008) to schedule before Phase 8.
+Phase 7B done (DEC-015, Rev 8): Genie PydanticAI orchestration with
+fake-model tests (108 total). Next: Commit #3 proposal at Phase 7 exit
+(Phase 7B files incl. dependency lock, excluding `references/`/
+`Untitled`); then Phase 7C live smoke proposal — owner sets
+`GEMINI_API_KEY`/`GROQ_API_KEY` + model env in gitignored `backend/.env`
+(agent prompts with exact names, never in chat); then Phase 8 proposal.
+Password signup/login remains a Phase 3C decision (DEC-008).
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

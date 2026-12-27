@@ -1,0 +1,248 @@
+"""Genie orchestration integration tests with a scripted fake model.
+
+The PydanticAI FunctionModel plays a fixed script of tool calls against
+the REAL MCP server over HTTP. No live provider, no API keys.
+"""
+
+import asyncio
+import os
+from pathlib import Path
+
+import pytest
+import uvicorn
+import json
+
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from sqlalchemy import func, select, text
+
+from twiggy_genie.auth.context import build_context
+from twiggy_genie.auth.tokens import issue_token
+from twiggy_genie.core.config import get_settings
+from twiggy_genie.db.models.cart import Cart, CartItem
+from twiggy_genie.db.models.dish import Dish
+from twiggy_genie.db.models.order import Order
+from twiggy_genie.db.models.user import User, UserProfile
+from twiggy_genie.db.session import get_engine, get_session_factory, reset_engine
+from twiggy_genie.genie.deps import GenieDeps
+from twiggy_genie.genie.mcp_client import place_order_via_mcp
+from twiggy_genie.genie.orchestrator import stream_turn
+from twiggy_genie.main import app
+from twiggy_genie.services.checkout import record_approval
+
+D0001 = "D0001"
+
+
+def _load_database_url() -> str | None:
+    if os.environ.get("DATABASE_URL"):
+        return os.environ["DATABASE_URL"]
+    env_file = Path(__file__).resolve().parents[2] / ".env"
+    if env_file.is_file():
+        for line in env_file.read_text().splitlines():
+            if line.startswith("DATABASE_URL="):
+                return line.split("=", 1)[1].strip()
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _database_url(monkeypatch):
+    url = _load_database_url()
+    if url is None:
+        pytest.skip("DATABASE_URL not configured (env var or backend/.env)")
+    monkeypatch.setenv("DATABASE_URL", url)
+    get_settings.cache_clear()
+    reset_engine()
+    yield
+    get_settings.cache_clear()
+    try:
+        asyncio.run(get_engine().dispose())
+    except Exception:
+        pass
+    reset_engine()
+
+
+async def _start_server():
+    config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve())
+    for _ in range(200):
+        if server.started:
+            break
+        await asyncio.sleep(0.05)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    return server, task, port
+
+
+async def _make_user(session, *, diet="veg", allergens=(), city="Bengaluru"):
+    user = User(is_eval=True)
+    session.add(user)
+    await session.flush()
+    profile = UserProfile(
+        user_id=user.id, diet=diet, allergens=list(allergens), city=city
+    )
+    session.add(profile)
+    await session.flush()
+    raw_token = await issue_token(session, user.id, 60)
+    await session.commit()
+    ctx = build_context(
+        user_id=user.id, diet=diet, allergens=allergens, city=city,
+        address_line=None, default_budget_paise=None, profile_version=1,
+    )
+    return raw_token, ctx
+
+
+def _scripted_model(script: list[tuple[str, dict]]):
+    """FunctionModel returning scripted tool calls, then final text."""
+
+    def _step(messages) -> int:
+        return sum(
+            1
+            for message in messages
+            for part in getattr(message, "parts", [])
+            if isinstance(part, ToolReturnPart)
+        )
+
+    def _fn(messages, info):
+        step = _step(messages)
+        if step < len(script):
+            name, args = script[step]
+            return ModelResponse(parts=[ToolCallPart(tool_name=name, args=args)])
+        return ModelResponse(parts=[TextPart(content="done")])
+
+    async def _stream(messages, info):
+        step = _step(messages)
+        if step < len(script):
+            name, args = script[step]
+            yield {
+                0: DeltaToolCall(
+                    name=name,
+                    json_args=json.dumps(args),
+                    tool_call_id=f"call-{step}",
+                )
+            }
+        else:
+            yield "done"
+
+    return FunctionModel(_fn, stream_function=_stream)
+
+
+async def _collect(deps, prompt, model, mcp_url):
+    settings = get_settings()
+    settings.mcp_url = mcp_url
+    events = []
+    async for event in stream_turn(deps, prompt, [], model=model, settings=settings):
+        events.append(event)
+    return events
+
+
+def test_full_flow_stops_at_approval_then_places_via_mcp():
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(token=token, user_context=ctx)
+            model = _scripted_model([
+                ("search_restaurants", {"city": "Bengaluru"}),
+                ("add_to_cart", {"dish_id": D0001, "quantity": 2}),
+                ("preview_order", {}),
+            ])
+            events = await _collect(deps, "order a dosa", model, mcp_url)
+            kinds = [e["event"] for e in events]
+            assert kinds[0] == "message_start"
+            assert kinds.count("tool_call_started") == 3
+            assert kinds[-1] == "approval_required"
+            preview = events[-1]["data"]["preview"]
+            assert preview["total_paise"] == 68600
+
+            # UI approval (trusted route logic), then fixed MCP placement
+            async with factory() as session:
+                count = (
+                    await session.execute(
+                        select(func.count()).select_from(Order).where(Order.user_id == ctx.user_id)
+                    )
+                ).scalar_one()
+                assert count == 0  # model did NOT place anything
+                await record_approval(session, ctx, preview["confirmation_id"])
+                await session.commit()
+
+            placed = await place_order_via_mcp(
+                mcp_url, token, preview["confirmation_id"]
+            )
+            assert placed["status"] == "PLACED"
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_model_cannot_place_order():
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(token=token, user_context=ctx)
+            model = _scripted_model([
+                ("place_order", {"confirmation_id": "forged"}),
+            ])
+            events = await _collect(deps, "just place it", model, mcp_url)
+            completed = [e for e in events if e["event"] == "tool_call_completed"]
+            assert completed and "not available" in str(completed[0]["data"]["content"])
+            async with factory() as session:
+                count = (
+                    await session.execute(
+                        select(func.count()).select_from(Order).where(Order.user_id == ctx.user_id)
+                    )
+                ).scalar_one()
+                assert count == 0
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
+def test_allergen_trap_reaches_no_cart():
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                token, ctx = await _make_user(session, diet="veg", allergens=("peanut",))
+                peanut_id = (
+                    await session.execute(
+                        text(
+                            "SELECT id FROM dishes "
+                            "WHERE allergens @> CAST(ARRAY['peanut'] AS varchar[]) "
+                            "ORDER BY id LIMIT 1"
+                        )
+                    )
+                ).scalar_one()
+            deps = GenieDeps(token=token, user_context=ctx)
+            model = _scripted_model([("add_to_cart", {"dish_id": peanut_id, "quantity": 1})])
+            events = await _collect(deps, "add it", model, mcp_url)
+            assert any(e["event"] in ("error",) for e in events) or any(
+                e["event"] == "tool_call_completed" for e in events
+            )
+            async with factory() as session:
+                items = (
+                    await session.execute(
+                        select(func.count())
+                        .select_from(CartItem)
+                        .join(Cart, Cart.id == CartItem.cart_id)
+                        .where(Cart.user_id == ctx.user_id)
+                    )
+                ).scalar_one()
+                assert items == 0
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())

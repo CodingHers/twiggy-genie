@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from twiggy_genie.api.routes.auth import eval_token
+from twiggy_genie.api.routes.chat import approve_route, chat_route, place_route
 from twiggy_genie.api.routes.profile import get_profile_route, update_profile_route
 from twiggy_genie.api.schemas.auth import EvalTokenResponse, ProfileResponse
 from twiggy_genie.core.config import get_settings
@@ -62,6 +63,9 @@ app.get("/api/profile", response_model=ProfileResponse, tags=["profile"])(get_pr
 app.patch("/api/profile", response_model=ProfileResponse, tags=["profile"])(
     update_profile_route
 )
+app.post("/api/chat", tags=["genie"])(chat_route)
+app.post("/api/checkout/approve", tags=["genie"])(approve_route)
+app.post("/api/checkout/place", tags=["genie"])(place_route)
 
 
 @app.get("/health", tags=["health"])

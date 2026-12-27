@@ -40,10 +40,11 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [ ] 6.8 Phase-exit revision checkpoint + `APPROVE COMMIT` proposal (Commit #2) — Checkpoint in Phase 6 report/project state; commit on owner approval
 
 ## Phase 7 — Genie agent
-- [ ] Provider/orchestration spike (one approach, provider-neutral; Gemini not mandatory)
-- [ ] Genuine HTTP MCP client in Genie; user-token propagation; no service bypass
-- [ ] Bounded orchestration, allowlist/strict validation, preview→UI-approval gate (model never auto-places)
-- [ ] Typed SSE events; fake-provider deterministic tests + small real-provider smoke
+- [x] Provider/orchestration spike — Done; owner chose PydanticAI, Gemini primary / Groq fallback (DEC-015)
+- [x] Genuine HTTP MCP client in Genie; user-token propagation; no service bypass — Done (toolset + fixed place call)
+- [x] Bounded orchestration, allowlist/strict validation, preview→UI-approval gate (model never auto-places) — Done (fake-model verified)
+- [x] Typed SSE events; fake-provider deterministic tests — Done (108 suite)
+- [ ] Small real-provider live smoke (Phase 7C) — Pending owner keys in backend/.env + exact model IDs verified then
 
 ## Phase 8 — React frontend
 - [ ] Chat/SSE, tool trace, search/menu results, cart panel, profile, preview + explicit consent, high-value ack, tracking/cancel

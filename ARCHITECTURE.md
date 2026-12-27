@@ -2229,6 +2229,32 @@ owner decisions of 2026-12-27 (`docs/DECISIONS.md` DEC-011/012/013).
    90-test suite green at Phase 6 exit. MCP Inspector independent run
    remains a secondary, separately recorded check.
 
+## 30. Revision 8 — Genie orchestration as built (2026-12-27, DEC-015)
+
+1. **Framework:** PydanticAI 2.84.0 slim (`[google,groq,mcp]`, pinned)
+   owns the agent loop; model specs are env-driven
+   (`google:<model>` primary, `groq:<model>` fallback). The full
+   `pydantic-ai` bundle is not used (it would force `openai>=3.70`).
+2. **MCP boundary:** model tool calls execute through a per-run
+   `MCPToolset` (URL Streamable HTTP only, per-run auth function from
+   deps, server instructions excluded, non-retrying tool-error
+   behaviour) wrapped by our policy hook — allowlist of 7 tools
+   (`place_order` excluded), strict argument models, per-tool timeout,
+   preview capture. The fixed post-approval placement call uses the
+   official `mcp` client helper from Phase 6.
+3. **Consent gate:** a successful `preview_order` ends the turn with an
+   `approval_required` SSE event (DEC-011 Genie path); placement happens
+   only via `POST /api/checkout/place` after `POST /api/checkout/approve`
+   recorded approval, calling MCP `place_order` server-side.
+4. **Bounds:** max 6 tool steps, 8s per tool, 30s per turn (settings);
+   provider fallback only before any tool execution; stateless turns
+   (text history supplied by the client, no conversation table).
+5. **Verification:** deterministic fake-model tests (FunctionModel
+   stream+function) over the real MCP server — full flow to
+   `approval_required`, model `place_order` attempt rejected, allergen
+   trap produces no cart items. Live Gemini/Groq behaviour unverified
+   until the separately approved live smoke (keys in gitignored `.env`).
+
 Unchanged and still locked: eight tools, genuine MCP client (no in-memory
 shortcut), shared services, deterministic rules, preview/consent/placement
 separation, replay protection, provider neutrality, no Redis/Kafka/vector
