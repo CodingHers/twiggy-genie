@@ -192,6 +192,87 @@ def test_expired_session_is_rejected():
         assert client.get("/api/auth/me").status_code == 401
 
 
+def test_cookie_chat_uses_issued_internal_token(monkeypatch):
+    """DEC-025 regression: cookie-authed chat must not pass an empty
+    bearer to the MCP client ('Illegal header value Bearer')."""
+    from twiggy_genie.auth.tokens import validate_token
+
+    captured: dict = {}
+
+    async def _fake_stream(deps, prompt, history, settings=None):
+        captured["token"] = deps.token
+        async with get_session_factory()() as session:
+            record = await validate_token(session, deps.token)
+            captured["valid_during_stream"] = record is not None
+        yield {"event": "message_start", "data": {}}
+        yield {"event": "message_complete", "data": {"usage": None}}
+
+    monkeypatch.setattr(
+        "twiggy_genie.api.routes.chat.stream_turn", _fake_stream
+    )
+    email = _email()
+    with TestClient(app) as client:
+        signup = client.post(
+            "/api/auth/signup",
+            json={
+                "email": email, "password": PASSWORD, "diet": "veg",
+                "allergens": [], "city": "Bengaluru",
+            },
+        )
+        assert signup.status_code == 201, signup.text
+        csrf = signup.json()["csrf_token"]
+
+        blocked = client.post(
+            "/api/chat", json={"message": "hi", "history": []}
+        )
+        assert blocked.status_code == 403
+
+        response = client.post(
+            "/api/chat",
+            json={"message": "hi", "history": []},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert response.status_code == 200, response.text
+        assert "message_complete" in response.text
+        assert captured["token"]
+        assert captured["valid_during_stream"] is True
+
+    async def _check_revoked():
+        async with get_session_factory()() as session:
+            return await validate_token(session, captured["token"])
+
+    assert asyncio.run(_check_revoked()) is None
+
+
+def test_cookie_place_requires_csrf_and_uses_issued_token():
+    email = _email()
+    with TestClient(app) as client:
+        signup = client.post(
+            "/api/auth/signup",
+            json={
+                "email": email, "password": PASSWORD, "diet": "veg",
+                "allergens": [], "city": "Bengaluru",
+            },
+        )
+        assert signup.status_code == 201, signup.text
+        csrf = signup.json()["csrf_token"]
+
+        blocked = client.post(
+            "/api/checkout/place", json={"confirmation_id": "forged"}
+        )
+        assert blocked.status_code == 403
+
+        # With CSRF the issued internal token reaches MCP: the failure
+        # is the forged confirmation itself, not header/token plumbing.
+        placed = client.post(
+            "/api/checkout/place",
+            json={"confirmation_id": "forged"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert placed.status_code == 422, placed.text
+        assert "confirmation" in placed.json()["detail"].lower()
+
+
 def test_cors_preflight_allows_dev_origin():
     with TestClient(app) as client:
         response = client.options(

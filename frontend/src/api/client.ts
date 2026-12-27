@@ -99,6 +99,12 @@ export function setCsrfToken(token: string | null): void {
   csrfToken = token;
 }
 
+/** Current CSRF token (memory, falling back to the readable cookie). */
+export function getCsrfToken(): string | null {
+  if (!csrfToken) csrfToken = readCsrfCookie();
+  return csrfToken;
+}
+
 function errorDetail(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;

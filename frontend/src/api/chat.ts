@@ -1,3 +1,5 @@
+import { getCsrfToken } from "./client";
+
 export interface ChatHistoryItem {
   role: "user" | "assistant";
   content: string;
@@ -29,10 +31,13 @@ export async function streamChat(
   onEvent: (event: ChatEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const csrf = getCsrfToken();
+  if (csrf) headers["X-CSRF-Token"] = csrf;
   const response = await fetch("/api/chat", {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ message, history }),
     signal,
   });
