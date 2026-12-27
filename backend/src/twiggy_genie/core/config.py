@@ -9,10 +9,13 @@ class Settings(BaseSettings):
 
     database_url: SecretStr
 
-    mcp_bearer_token: SecretStr | None = None
+    # DEC-018: provider keys live here (gitignored backend/.env) and are
+    # passed explicitly to PydanticAI provider objects. GOOGLE_API_KEY is
+    # primary; PydanticAI also accepts the legacy GEMINI_API_KEY name for
+    # the same Google key via its own env fallback when this is unset.
+    google_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
 
-    llm_api_key: SecretStr | None = None
-    llm_base_url: str | None = None
     llm_model: str | None = None
 
     # Phase 1A scaffold placeholders. Defaults are not evaluator contract
@@ -27,9 +30,10 @@ class Settings(BaseSettings):
     mcp_issuer_url: str = "http://127.0.0.1:8000"
     mcp_resource_url: str = "http://127.0.0.1:8000/mcp"
 
-    # Genie orchestration (Phase 7, DEC-015). Provider/model are env-driven;
-    # e.g. primary google:<gemini model>, fallback groq:<groq model>.
-    # Keys live only in gitignored .env (names: GEMINI_API_KEY, GROQ_API_KEY).
+    # Genie orchestration (Phase 7, DEC-015; keys wired per DEC-018).
+    # Provider/model are env-driven; e.g. primary google:<gemini model>,
+    # fallback groq:<groq model>. Keys live only in gitignored .env
+    # (GOOGLE_API_KEY, GROQ_API_KEY above).
     llm_fallback_provider: str | None = None
     llm_fallback_model: str | None = None
     mcp_url: str = "http://127.0.0.1:8000/mcp"

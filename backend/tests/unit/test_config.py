@@ -35,3 +35,25 @@ def test_eval_token_disabled_by_default(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", DUMMY_URL)
     settings = Settings(_env_file=None)
     assert settings.eval_token_enabled is False
+
+
+def test_provider_key_settings_parse_and_mask(monkeypatch):
+    # DEC-018: keys arrive via Settings (env/.env), never printed in repr.
+    monkeypatch.setenv("DATABASE_URL", DUMMY_URL)
+    monkeypatch.setenv("GOOGLE_API_KEY", "dummy-google-key")
+    monkeypatch.setenv("GROQ_API_KEY", "dummy-groq-key")
+    settings = Settings(_env_file=None)
+    assert settings.google_api_key.get_secret_value() == "dummy-google-key"
+    assert settings.groq_api_key.get_secret_value() == "dummy-groq-key"
+    assert "dummy-google-key" not in repr(settings.google_api_key)
+    assert "dummy-groq-key" not in repr(settings.groq_api_key)
+
+
+def test_provider_keys_default_to_none(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", DUMMY_URL)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    settings = Settings(_env_file=None)
+    assert settings.google_api_key is None
+    assert settings.groq_api_key is None

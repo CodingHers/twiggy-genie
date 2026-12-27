@@ -7,6 +7,7 @@ HTTP — in-process/stdio/cached-tools shortcuts are never used.
 """
 
 import asyncio
+import os
 
 from pydantic_ai import Agent
 from pydantic_ai.mcp import MCPToolset
@@ -108,3 +109,45 @@ def model_specs(settings) -> list[str]:
         if fallback not in specs:
             specs.append(fallback)
     return specs
+
+
+def _env_present(*names: str) -> bool:
+    return any(os.environ.get(name) for name in names)
+
+
+def build_model(spec, settings):
+    """Resolve a spec to a model object (DEC-018).
+
+    Non-string specs (injected test models) and unknown providers pass
+    through unchanged -- ``Agent`` accepts the string form, which keeps
+    its env-based provider inference. For ``google:``/``groq:`` the key
+    from Settings is passed explicitly on the provider object (verified
+    against pydantic-ai 2.84.0: models take no ``api_key`` parameter);
+    when Settings has no key, the provider's own env fallback applies.
+    Raises ``ModelNotConfigured`` (names only, never values) when neither
+    Settings nor the environment provides a key.
+    """
+    if not isinstance(spec, str) or ":" not in spec:
+        return spec
+    provider_name, _, model_name = spec.partition(":")
+    if provider_name == "google":
+        key = settings.google_api_key
+        if key is None and not _env_present("GOOGLE_API_KEY", "GEMINI_API_KEY"):
+            raise ModelNotConfigured(
+                "google provider not configured: set GOOGLE_API_KEY"
+            )
+        from pydantic_ai.models.google import GoogleModel
+        from pydantic_ai.providers.google import GoogleProvider
+
+        return GoogleModel(model_name, provider=GoogleProvider(api_key=key))
+    if provider_name == "groq":
+        key = settings.groq_api_key
+        if key is None and not _env_present("GROQ_API_KEY"):
+            raise ModelNotConfigured(
+                "groq provider not configured: set GROQ_API_KEY"
+            )
+        from pydantic_ai.models.groq import GroqModel
+        from pydantic_ai.providers.groq import GroqProvider
+
+        return GroqModel(model_name, provider=GroqProvider(api_key=key))
+    return spec

@@ -68,8 +68,9 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
   ETA proxy, dish `diet_ok`/`allergen_conflict`/`price` flags, search
   `veg_only`/`max_price_paise`/`max_eta_minutes` filters — Done + verified
   (117 tests; commit pending its own approval)
-- [ ] WU-2A: explicit provider API keys in settings, remove dead scaffold
-  settings, SSE usage capture — Pending proposal
+- [x] WU-2A: explicit provider API keys in settings, remove dead scaffold
+  settings, SSE usage capture (DEC-018) — Done + verified (124 tests;
+  commit pending its own approval)
 - [ ] WU-2B: live Gemini/Groq smoke (owner keys in backend/.env) — Pending
 - [ ] WU-3: Argon2 password signup/login + browser session/CSRF/CORS
   (Phase 3C; argon2-cffi install + migration 0004, separate approvals) — Pending

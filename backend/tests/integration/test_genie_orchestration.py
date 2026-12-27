@@ -157,6 +157,19 @@ def test_full_flow_stops_at_approval_then_places_via_mcp():
             preview = events[-1]["data"]["preview"]
             assert preview["total_paise"] == 68600
 
+            # DEC-018: usage captured on the terminal event (additive field).
+            usage = events[-1]["data"]["usage"]
+            assert usage is not None
+            assert set(usage) == {
+                "input_tokens", "output_tokens", "total_tokens",
+                "requests", "tool_calls", "cost",
+            }
+            assert all(
+                isinstance(usage[k], int)
+                for k in ("input_tokens", "output_tokens", "total_tokens",
+                          "requests", "tool_calls")
+            )
+
             # UI approval (trusted route logic), then fixed MCP placement
             async with factory() as session:
                 count = (

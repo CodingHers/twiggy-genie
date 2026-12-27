@@ -127,6 +127,14 @@ owner decision — repo still has 0 commits.
   **117 passed** (was 108). No migration, no install. Lint: ruff still
   reports pre-existing repo debt (67 notes at baseline); the one new
   unused import from this unit was removed.
+- WU-2A (DEC-018): provider keys wired explicitly — `google_api_key`/
+  `groq_api_key` Settings passed on `GoogleProvider`/`GroqProvider`
+  objects (models take no `api_key` param in pydantic-ai 2.84.0, verified
+  via DocsExplorer tag check + local inspection); missing key yields the
+  typed not-configured SSE error; dead scaffold settings removed after a
+  whole-backend grep; terminal SSE events now carry additive `usage`.
+  Verified offline with dummy keys: **124 passed** (95 unit + 29
+  integration). Zero live API calls; owner adds real keys next (WU-2B).
 
 ### Test commands and observed results (2026-12-26, local)
 
@@ -211,11 +219,12 @@ owner decision — repo still has 0 commits.
 
 ## Tests
 
-- Unit: 88 passed. Integration: 29 passed (incl. WU-1 budget-cap,
-  search-filter/ETA, and MCP flags/ETA/budget-trap tests over real
-  HTTP). Total backend: **117 passed** (`uv run pytest tests/unit
-  tests/integration -q`, 2026-12-27). Contract/evaluation suites: no
-  tests yet. Frontend: no tests, build not re-run.
+- Unit: 95 passed (incl. DEC-018 config/key-wiring tests). Integration:
+  29 passed (incl. WU-1 budget-cap, search-filter/ETA, MCP
+  flags/ETA/budget-trap, and SSE usage assertions). Total backend:
+  **124 passed** (`uv run pytest tests/unit tests/integration -q`,
+  2026-12-27). Contract/evaluation suites: no tests yet. Frontend: no
+  tests, build not re-run.
 
 ## Blockers / risks
 
@@ -264,12 +273,17 @@ Phase 7B) and #4 (`4c09af3`, docs consolidation) are committed and
 pushed. WU-1 (DEC-017) is implemented and verified (117 tests) and
 awaiting its own commit approval.
 
-Next proposed work unit: **WU-2A** — explicit provider key settings
-(`GOOGLE_API_KEY`/`GROQ_API_KEY` passed to provider models; removes the
-dead `llm_api_key`/`llm_base_url`/`mcp_bearer_token` scaffold fields)
-plus SSE `usage` capture, then WU-2B live smoke after the owner sets
-keys in gitignored `backend/.env` (names only, never in chat).
-Password signup/login (Argon2) remains WU-3 / Phase 3C (DEC-008).
+WU-1 committed as `3b04b3b` and pushed. WU-2A (DEC-018) implemented
+and verified (124 tests), awaiting its own commit approval.
+
+Next proposed work unit: **WU-2B** — owner adds real keys to gitignored
+`backend/.env` (`GOOGLE_API_KEY`, `GROQ_API_KEY`, `LLM_PROVIDER=google`,
+`LLM_MODEL=gemini-3.8-flash`, `LLM_FALLBACK_PROVIDER=groq`,
+`LLM_FALLBACK_MODEL=openai/gpt-oss-120b`; names only in chat, values
+only from the owner's hands), then the tiny live smoke (3 short
+conversations + 1 fallback check) under its own separate approval.
+Password signup/login (Argon2) remains WU-3 / Phase 3C (DEC-008,
+DEC-019).
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

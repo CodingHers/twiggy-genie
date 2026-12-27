@@ -27,7 +27,12 @@ from pydantic_ai.messages import (
 )
 
 from twiggy_genie.core.config import get_settings
-from twiggy_genie.genie.agent import ModelNotConfigured, build_agent, model_specs
+from twiggy_genie.genie.agent import (
+    ModelNotConfigured,
+    build_agent,
+    build_model,
+    model_specs,
+)
 from twiggy_genie.genie.deps import GenieDeps
 
 log = structlog.get_logger(__name__)
@@ -52,6 +57,30 @@ def _jsonable(value: Any, depth: int = 0) -> Any:
         return _jsonable(dataclasses.asdict(value), depth + 1)
     text = str(value)
     return text[:2000]
+
+
+def _usage_dict(result) -> dict | None:
+    """Run usage from the final result (DEC-018).
+
+    ``result.usage`` is a property in pydantic-ai 2.84 (never call it);
+    fields are input/output tokens, total (property), requests, tool
+    calls, and best-effort cost. Returns None when unavailable so event
+    shapes stay additive-only.
+    """
+    try:
+        usage = result.usage
+    except Exception:
+        return None
+    if usage is None:
+        return None
+    return {
+        "input_tokens": int(usage.input_tokens or 0),
+        "output_tokens": int(usage.output_tokens or 0),
+        "total_tokens": int(usage.total_tokens or 0),
+        "requests": int(usage.requests or 0),
+        "tool_calls": int(usage.tool_calls or 0),
+        "cost": str(usage.cost) if usage.cost is not None else None,
+    }
 
 
 def _history_messages(history: list[dict] | None):
@@ -96,13 +125,16 @@ async def stream_turn(
         attempt_deps = _fresh_deps(deps)
         try:
             agent = build_agent(
-                spec, settings.mcp_url, settings.genie_tool_timeout_seconds
+                build_model(spec, settings),
+                settings.mcp_url,
+                settings.genie_tool_timeout_seconds,
             )
         except ModelNotConfigured as exc:
             yield {"event": "error", "data": {"code": "model_not_configured",
                                               "message": str(exc)}}
             return
         final_text: str | None = None
+        final_usage: dict | None = None
         try:
             async with agent.run_stream_events(
                 prompt,
@@ -148,16 +180,23 @@ async def stream_turn(
                     elif kind == "agent_run_result":
                         output = event.result.output
                         final_text = output if isinstance(output, str) else None
+                        final_usage = _usage_dict(event.result)
             # attempt finished without raising
             if final_text and not emitted_content:
                 yield {"event": "text_delta", "data": {"content": final_text}}
             if attempt_deps.last_preview is not None:
                 yield {
                     "event": "approval_required",
-                    "data": {"preview": _jsonable(attempt_deps.last_preview)},
+                    "data": {
+                        "preview": _jsonable(attempt_deps.last_preview),
+                        "usage": final_usage,
+                    },
                 }
             else:
-                yield {"event": "message_complete", "data": {}}
+                yield {
+                    "event": "message_complete",
+                    "data": {"usage": final_usage},
+                }
             return
         except Exception as exc:  # provider/transport/usage errors
             last_error = exc
