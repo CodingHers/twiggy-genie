@@ -242,6 +242,14 @@ owner decision — repo still has 0 commits.
   `twiggy_genie_dev` with downgrade→0003→upgrade proof; suite
   **139 passed** (104 unit + 35 integration incl. 4 browser-auth tests)
   after each direction.
+- WU-4 (DEC-020): UI REST cart/order surface built — cart get/set/remove/
+  clear, order list/detail (items+history)/cancel, all ownership-checked
+  with CSRF on cookie writes; Genie gained `set_cart_item_quantity` /
+  `remove_cart_item` wrapper tools calling that REST path over local
+  HTTP with the caller's bearer (recorded as mutating for the DEC-022
+  gate). Verified: **143 passed** (104 unit + 39 integration incl. REST
+  bearer/cookie/CSRF flows and a fake-model multi-turn quantity edit).
+  No migration.
 - MCP Inspector independent verification of `/mcp` is still pending
   (own-client HTTP tests are the primary evidence, DEC-014).
 - Neon (deployment DB) is not provisioned; pooled-vs-direct endpoint and
@@ -258,9 +266,10 @@ owner decision — repo still has 0 commits.
 ## Tests
 
 - Unit: 104 passed (incl. DEC-018/021/022 key, hook, thinking tests and
-  DEC-019 password tests). Integration: 35 passed (incl. WU-1 tests, SSE
-  usage, DEC-021/022 gate regressions both ways, 4 DEC-019 browser-auth
-  tests). Total backend: **139 passed**
+  DEC-019 password tests). Integration: 39 passed (incl. WU-1 tests, SSE
+  usage, DEC-021/022 gate regressions both ways, DEC-019 browser-auth
+  tests, DEC-020 REST cart/orders + multi-turn wrapper test). Total
+  backend: **143 passed**
   (`uv run pytest tests/unit tests/integration -q`, 2026-12-27; verified
   after migration 0004 downgrade and re-upgrade). Live smoke (WU-2B +
   WU-2C rerun, not part of the suite): 9/10 then A 3/3 — see
@@ -327,11 +336,15 @@ as primary by env; owner sets `LLM_MODEL=gemini-3.5-flash-lite` and
 `LLM_THINKING=medium` in `backend/.env` (values only there, never in
 chat). WU-3 / Phase 3C done (DEC-019): Argon2id signup/login, browser
 sessions + CSRF, CORS; migration 0004 applied locally with
-downgrade/re-upgrade proof (139 tests). Next proposed work unit:
-**WU-4** — ownership-checked REST cart/order reads + Genie cart-edit
-wrappers (set/remove quantity) over the UI-only REST path, with real
-multi-turn resolution via client history + `view_cart` (no migration
-expected). Frontend (WU-5) then consumes browser auth + these reads.
+downgrade/re-upgrade proof (139 tests). WU-4 done (DEC-020): REST
+cart/orders + Genie cart-edit wrappers, verified at 143 tests, awaiting
+commit approval. Next proposed work unit: **WU-5 / Phase 8** — React
+frontend replacing the Vite template: signup/login, chat + SSE with
+visible tool trace, cart panel (quantity/remove/clear via DEC-020
+REST), profile editor, checkout preview + explicit approval (+ >₹2,000
+second acknowledgement), order tracking/cancel, error/empty states.
+Vitest install and same-origin static serving need their own
+approvals inside that unit's proposal.
 
 ## Phase-exit revision checkpoint (repeat after every phase)
 

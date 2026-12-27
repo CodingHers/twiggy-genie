@@ -89,8 +89,9 @@ Evidence for Done items lives in `docs/PROJECT_STATE.md` (commands + results).
 - [x] WU-3: Argon2 password signup/login + browser session/CSRF/CORS
   (DEC-019) — Done: migration 0004 applied locally (downgrade/re-upgrade
   proven), 139 tests pass. Commit pending its own approval
-- [ ] WU-4: REST cart/order reads + Genie cart-edit wrappers, real
-  multi-turn via client history + `view_cart` — Pending
+- [x] WU-4: REST cart/order reads + Genie cart-edit wrappers, real
+  multi-turn via client history + `view_cart` (DEC-020) — Done +
+  verified (143 tests; commit pending its own approval)
 - [ ] WU-5: React frontend (replace Vite template; Vitest install approval;
   same-origin static serving) — Pending
 - [ ] WU-6: 40-intent eval runner (3 layers, resumable) + red team — Pending

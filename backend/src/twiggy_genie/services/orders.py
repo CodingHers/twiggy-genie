@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twiggy_genie.auth.context import UserContext
-from twiggy_genie.db.models.order import Order, OrderStatusHistory
+from twiggy_genie.db.models.order import Order, OrderItem, OrderStatusHistory
 from twiggy_genie.domain.exceptions import ConflictError, NotFoundError
 
 # DEC-009 working policy: cancellable only before preparation starts.
@@ -28,6 +28,45 @@ async def _owned_order(session: AsyncSession, ctx: UserContext, order_id, *, loc
     if order is None or order.user_id != ctx.user_id:
         raise NotFoundError("order not found")
     return order
+
+
+async def list_orders(
+    session: AsyncSession, ctx: UserContext, *, limit: int = 20
+) -> list[Order]:
+    """Caller's orders, newest first (DEC-020 UI read path)."""
+    clamped = max(1, min(limit, 50))
+    return list(
+        (
+            await session.execute(
+                select(Order)
+                .where(Order.user_id == ctx.user_id)
+                .order_by(Order.created_at.desc(), Order.id.desc())
+                .limit(clamped)
+            )
+        ).scalars().all()
+    )
+
+
+async def get_order_detail(
+    session: AsyncSession, ctx: UserContext, order_id: uuid.UUID
+) -> tuple[Order, list[OrderItem], list[OrderStatusHistory]]:
+    """Owned order + immutable item snapshots + status history."""
+    order = await _owned_order(session, ctx, order_id)
+    items = (
+        await session.execute(
+            select(OrderItem)
+            .where(OrderItem.order_id == order.id)
+            .order_by(OrderItem.dish_id.asc())
+        )
+    ).scalars().all()
+    history = (
+        await session.execute(
+            select(OrderStatusHistory)
+            .where(OrderStatusHistory.order_id == order.id)
+            .order_by(OrderStatusHistory.created_at.asc(), OrderStatusHistory.id.asc())
+        )
+    ).scalars().all()
+    return order, list(items), list(history)
 
 
 async def track_order(session: AsyncSession, ctx: UserContext, order_id: uuid.UUID) -> OrderView:

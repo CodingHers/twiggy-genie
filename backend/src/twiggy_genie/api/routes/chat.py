@@ -59,6 +59,7 @@ async def chat_route(
         token=_bearer_token(request),
         user_context=ctx,
         tool_timeout_seconds=settings.genie_tool_timeout_seconds,
+        api_base_url=settings.mcp_url.removesuffix("/mcp") or "http://127.0.0.1:8000",
     )
     history = [m.model_dump() for m in payload.history]
 

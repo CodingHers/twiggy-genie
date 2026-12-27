@@ -8,8 +8,21 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from twiggy_genie.api.routes.auth import eval_token, login, logout, me, signup
+from twiggy_genie.api.routes.cart import (
+    clear_cart_route,
+    delete_cart_item_route,
+    get_cart_route,
+    patch_cart_item_route,
+)
 from twiggy_genie.api.routes.chat import approve_route, chat_route, place_route
+from twiggy_genie.api.routes.orders import (
+    cancel_order_route,
+    get_order_route,
+    list_orders_route,
+)
 from twiggy_genie.api.routes.profile import get_profile_route, update_profile_route
+from twiggy_genie.api.schemas.cart import CartResponse
+from twiggy_genie.api.schemas.orders import OrderDetailResponse, OrderOut
 from twiggy_genie.api.schemas.auth import EvalTokenResponse, ProfileResponse
 from twiggy_genie.core.config import get_settings
 from twiggy_genie.core.logging import configure_logging
@@ -91,6 +104,25 @@ app.get("/api/auth/me", response_model=ProfileResponse, tags=["auth"])(me)
 app.get("/api/profile", response_model=ProfileResponse, tags=["profile"])(get_profile_route)
 app.patch("/api/profile", response_model=ProfileResponse, tags=["profile"])(
     update_profile_route
+)
+app.get("/api/cart", response_model=CartResponse, tags=["cart"])(get_cart_route)
+app.patch("/api/cart/items", response_model=CartResponse, tags=["cart"])(
+    patch_cart_item_route
+)
+app.delete("/api/cart/items/{dish_id}", response_model=CartResponse, tags=["cart"])(
+    delete_cart_item_route
+)
+app.delete("/api/cart/items", response_model=CartResponse, tags=["cart"])(
+    clear_cart_route
+)
+app.get("/api/orders", response_model=list[OrderOut], tags=["orders"])(
+    list_orders_route
+)
+app.get("/api/orders/{order_id}", response_model=OrderDetailResponse, tags=["orders"])(
+    get_order_route
+)
+app.post("/api/orders/{order_id}/cancel", response_model=OrderOut, tags=["orders"])(
+    cancel_order_route
 )
 app.post("/api/chat", tags=["genie"])(chat_route)
 app.post("/api/checkout/approve", tags=["genie"])(approve_route)

@@ -9,8 +9,11 @@ HTTP — in-process/stdio/cached-tools shortcuts are never used.
 import asyncio
 import functools
 import os
+from typing import Annotated
 
-from pydantic_ai import Agent
+import httpx
+from pydantic import Field
+from pydantic_ai import Agent, RunContext
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ToolReturn
 
@@ -34,6 +37,10 @@ asks. Rules you must follow:
 - If the user states any budget or maximum (for example "under 300"),
   pass it to preview_order as max_total_paise (rupees x 100) so the
   preview itself enforces that maximum.
+- To adjust items already in the cart ("make it two", "swap the paneer
+  for something less spicy"), first view_cart, then use
+  set_cart_item_quantity / remove_cart_item for the line change, and
+  add_to_cart for any replacement dish.
 - After preview_order, STOP and present the preview. Ordering is only
   ever completed after the user explicitly approves in the UI; you
   cannot place orders yourself.
@@ -105,6 +112,72 @@ def make_toolset(mcp_url: str, tool_timeout_seconds: float, state=None) -> MCPTo
     )
 
 
+def _make_cart_tools(state):
+    """Cart-edit function tools (DEC-020).
+
+    These call our own UI REST cart endpoints over local HTTP with the
+    caller's bearer token — never the commerce services directly. They
+    only adjust lines already in the cart (adding dishes stays on the
+    MCP ``add_to_cart`` tool). Successful edits record themselves in
+    the attempt state under their own names so the DEC-022 fallback
+    gate treats them as mutating executions; failures return an
+    ``{"error": ...}`` dict for the model to react to and do not count.
+    """
+
+    async def _call_cart_rest(ctx: RunContext[GenieDeps], method: str, path: str, json_body=None) -> dict:
+        deps = ctx.deps
+        try:
+            async with httpx.AsyncClient(
+                base_url=deps.api_base_url,
+                timeout=10.0,
+                headers={"Authorization": f"Bearer {deps.token}"},
+            ) as client:
+                response = await client.request(method, path, json=json_body)
+        except httpx.HTTPError:
+            return {"error": "cart service unavailable"}
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        if response.status_code >= 400:
+            detail = data.get("detail") if isinstance(data, dict) else None
+            return {"error": detail or f"cart request failed ({response.status_code})"}
+        return data if isinstance(data, dict) else {"result": data}
+
+    def _record_success(ctx: RunContext[GenieDeps], result: dict, tool_name: str) -> dict:
+        if "error" not in result:
+            ctx.deps.tools_executed += 1
+            if state is not None:
+                state["tools_executed"] = state.get("tools_executed", 0) + 1
+                state.setdefault("tool_names", []).append(tool_name)
+        return result
+
+    async def set_cart_item_quantity(
+        ctx: RunContext[GenieDeps],
+        dish_id: str,
+        quantity: Annotated[int, Field(ge=0, le=50)],
+    ) -> dict:
+        """Set the exact quantity of a dish already in the cart (0 removes it).
+
+        Use after add_to_cart when the user adjusts amounts, e.g.
+        "make it two" or "reduce to one". To add a new dish use the
+        add_to_cart tool instead.
+        """
+        result = await _call_cart_rest(
+            ctx, "PATCH", "/api/cart/items", {"dish_id": dish_id, "quantity": quantity}
+        )
+        return _record_success(ctx, result, "set_cart_item_quantity")
+
+    async def remove_cart_item(
+        ctx: RunContext[GenieDeps], dish_id: str
+    ) -> dict:
+        """Remove a dish line from the cart entirely."""
+        result = await _call_cart_rest(ctx, "DELETE", f"/api/cart/items/{dish_id}")
+        return _record_success(ctx, result, "remove_cart_item")
+
+    return [set_cart_item_quantity, remove_cart_item]
+
+
 def build_agent(
     model, mcp_url: str, tool_timeout_seconds: float, state=None, model_settings=None
 ) -> Agent:
@@ -114,6 +187,7 @@ def build_agent(
         deps_type=GenieDeps,
         instructions=SYSTEM_PROMPT,
         toolsets=[toolset],
+        tools=_make_cart_tools(state),
         retries=0,
         model_settings=model_settings,
     )

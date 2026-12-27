@@ -36,8 +36,8 @@ flowchart TD
 | Twiggy `/mcp` | own auth, fresh `UserContext`, strict schemas, dispatch, stable errors | expose SQL/debug/extra tools or tracebacks |
 | Services + domain | the only business implementation, transactions; take `UserContext` + typed input | depend on FastAPI, MCP or LLM types |
 - Genie reaches MCP operations only over real HTTP MCP, even in one process. No shared privileged token. Provider-native tool calling is not MCP.
-- REST built: `GET /health`, `GET /ready` (SELECT 1), `POST /api/eval/token` (gated), `GET|PATCH /api/profile`, `POST /api/chat` (SSE), `POST /api/checkout/approve`, `POST /api/checkout/place`.
-- REST **Target** (Phase 8): cart read/set/remove, order list/detail, browser session endpoints. Fixed UI placement always runs server-side through MCP `place_order`; approve records consent only, never places.
+- REST built: `GET /health`, `GET /ready` (SELECT 1), `POST /api/eval/token` (gated), `POST /api/auth/signup|login|logout`, `GET /api/auth/me`, `GET|PATCH /api/profile`, `GET /api/cart`, `PATCH /api/cart/items`, `DELETE /api/cart/items[/{dish_id}]`, `GET /api/orders[/{id}]`, `POST /api/orders/{id}/cancel`, `POST /api/chat` (SSE), `POST /api/checkout/approve`, `POST /api/checkout/place`.
+- REST reads/writes for cart and orders are built (DEC-020); Phase 8 consumes them. Fixed UI placement always runs server-side through MCP `place_order`; approve records consent only, never places.
 - Stack: Python ≥3.14, `uv`, FastAPI, Pydantic v2, SQLAlchemy 2.1 async, Alembic, psycopg, MCP SDK 2.4.1, PydanticAI slim 2.84.0 `[google,groq,mcp]`, React/TS/Vite, pytest. Docker is Phase 10 Target (no Dockerfile yet).
 - Code: `backend/src/twiggy_genie/`. Alembic only (no `create_all()`), versions pinned in lockfiles.
 

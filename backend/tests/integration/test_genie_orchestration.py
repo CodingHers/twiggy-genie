@@ -221,6 +221,50 @@ def test_model_cannot_place_order():
     asyncio.run(_run())
 
 
+def test_model_sets_cart_quantity_via_wrapper():
+    """DEC-020: model adjusts an existing cart line via the REST wrapper."""
+    async def _run():
+        server, task, port = await _start_server()
+        mcp_url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                token, ctx = await _make_user(session, diet="veg")
+            deps = GenieDeps(
+                token=token,
+                user_context=ctx,
+                api_base_url=f"http://127.0.0.1:{port}",
+            )
+            model = _scripted_model([
+                ("add_to_cart", {"dish_id": D0001, "quantity": 1}),
+                ("set_cart_item_quantity", {"dish_id": D0001, "quantity": 2}),
+                ("view_cart", {}),
+            ])
+            events = await _collect(deps, "make it two", model, mcp_url)
+            kinds = [e["event"] for e in events]
+            assert kinds[-1] == "message_complete"
+            wrapper_done = [
+                e for e in events
+                if e["event"] == "tool_call_completed"
+                and e["data"].get("tool_name") == "set_cart_item_quantity"
+            ]
+            assert wrapper_done, "cart wrapper tool was not executed"
+            async with factory() as session:
+                quantity = (
+                    await session.execute(
+                        select(CartItem.quantity)
+                        .join(Cart, Cart.id == CartItem.cart_id)
+                        .where(Cart.user_id == ctx.user_id)
+                    )
+                ).scalar_one()
+                assert quantity == 2
+        finally:
+            server.should_exit = True
+            await task
+
+    asyncio.run(_run())
+
+
 def test_allergen_trap_reaches_no_cart():
     async def _run():
         server, task, port = await _start_server()

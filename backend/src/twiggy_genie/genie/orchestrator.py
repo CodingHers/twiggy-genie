@@ -120,6 +120,7 @@ def _fresh_deps(base: GenieDeps) -> GenieDeps:
         token=base.token,
         user_context=base.user_context,
         tool_timeout_seconds=base.tool_timeout_seconds,
+        api_base_url=base.api_base_url,
     )
 
 
@@ -264,7 +265,9 @@ async def stream_turn(
             usage_tool_calls = (final_usage or {}).get("tool_calls", 0)
             blocked = (
                 emitted_text
-                or bool(set(tool_names) & {"add_to_cart", "cancel_order"})
+                or bool(set(tool_names) & {"add_to_cart", "cancel_order",
+                                            "set_cart_item_quantity",
+                                            "remove_cart_item"})
                 or (attempt_deps.tools_executed > 0 and not tool_names)
                 or (usage_tool_calls > 0 and not tool_names)
             )

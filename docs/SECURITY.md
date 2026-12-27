@@ -54,11 +54,12 @@ readiness. Phase 9 hardening and Phase 10 deployment will update it.
 
 ## Known gaps / residual risks
 
-- **CSRF coverage:** currently enforced on profile PATCH and logout.
-  Every future cookie-authenticated write route (WU-4 cart edits, WU-5
-  UI actions) must add `require_csrf` — forgetting it would silently
-  reopen the hole. The `Secure` cookie flag is off only when
-  `app_env=development`; production must set a non-development env.
+- **CSRF coverage:** enforced on profile PATCH, logout, cart writes
+  (PATCH/DELETE items, clear), and order cancel (DEC-020). Every future
+  cookie-authenticated write route (WU-5 UI actions) must add
+  `require_csrf` — forgetting it would silently reopen the hole. The
+  `Secure` cookie flag is off only when `app_env=development`;
+  production must set a non-development env.
 - **MCP transport auth (DEC-014, implemented):** the mounted
   Streamable HTTP app authenticates via the SDK token verifier
   (`DbTokenVerifier`); FastAPI dependencies do not run for the mounted
